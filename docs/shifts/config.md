@@ -46,8 +46,8 @@
 
 | Имя | Тип | Default | Обязательна | Смысл | При неверном значении |
 |---|---|---|---|---|---|
-| `KEYCLOAK_BASE_URL` | URL | — | да | `https://auth.example.ru` | `ConfigError` |
-| `KEYCLOAK_PUBLIC_URL` | URL | = `KEYCLOAK_BASE_URL` | нет | внешний origin realm'а — из него собирается ожидаемый `iss` токена, когда сервис ходит в Keycloak по внутреннему адресу | `ConfigError` |
+| `KEYCLOAK_BASE_URL` | URL | — | да | внутренний адрес Keycloak с его relative path: `http://keycloak:8080/auth` | `ConfigError` |
+| `KEYCLOAK_PUBLIC_URL` | URL | = `KEYCLOAK_BASE_URL` | нет | публичный адрес Keycloak, из него собирается ожидаемый `iss` токена: за edge — `${PUBLIC_ORIGIN}/auth` (TLS-оверлей выставляет сам), локально — `http://localhost:8180/auth` | `ConfigError` |
 | `KEYCLOAK_REALM` | str | `shifts` | нет | realm | `ConfigError` при пустом |
 | `KEYCLOAK_AUDIENCE` | str | `shifts-api` | нет | ожидаемый `aud` | `ConfigError` при пустом |
 | `KEYCLOAK_JWKS_TTL_SECONDS` | int 60..3600 | `300` | нет | кэш ключей | `ConfigError` |

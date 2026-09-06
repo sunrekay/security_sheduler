@@ -21,8 +21,8 @@ Keycloak 26; имя пользователя включает `slug`, потом
 
 | Параметр | Значение |
 |---|---|
-| realm | `shifts` |
-| Клиент `web` | public, Authorization Code + PKCE, redirect URI — origin edge; маппер audience `shifts-api`; client scopes `acr`, `basic`, `email`, `profile`, `roles`, `web-origins` (без `basic` в access token нет `sub`, и API отвечает `401 TOKEN_INVALID`; без `organization` — обычная форма логин+пароль) |
+| realm | `shifts`; сервер слушает `/auth` (`KC_HTTP_RELATIVE_PATH`), снаружи доступен только через edge `${PUBLIC_ORIGIN}/auth`, `KC_HOSTNAME=${PUBLIC_ORIGIN}/auth`, `KC_PROXY_HEADERS=xforwarded`; локально без edge — `http://localhost:8180/auth` |
+| Клиент `web` | public, Authorization Code + PKCE, redirect URI — `${PUBLIC_ORIGIN}/*` (подставляется из окружения при импорте realm) плюс локальные `localhost:8080`, `localhost:5174`; маппер audience `shifts-api`; client scopes `acr`, `basic`, `email`, `profile`, `roles`, `web-origins` (без `basic` в access token нет `sub`, и API отвечает `401 TOKEN_INVALID`; без `organization` — обычная форма логин+пароль) |
 | Клиент `shifts-admin` | confidential, client credentials; роли realm-management `manage-users`, `view-users`, `query-users`; используется `shifts-api` и `shifts-worker` для логинов и отключения пользователей |
 | Клиент `shifts-provisioning` | confidential; роли `manage-realm`, `manage-users`, `view-users`, `view-clients` (последняя — только чтение, для проверки выданных токенов через evaluate-scopes) только для `shifts-cron`: создание организации Keycloak при онбординге (`python -m src.cron.run provision_organization`) и синхронизация её состава; секрет рантайму не выдаётся |
 | Organizations | включены; одна организация Keycloak на `organizations.keycloak_org_id`; пользователь — член ровно одной, состав ведёт `sync_organization_members` |

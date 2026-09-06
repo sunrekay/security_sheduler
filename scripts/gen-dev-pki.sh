@@ -10,4 +10,6 @@ for name in shifts-api shifts-worker edge; do
   openssl x509 -req -in "$name.csr" -CA ca.crt -CAkey ca.key -CAcreateserial -days 365 -out "$name.crt" -extfile "$name.ext"
   rm -f "$name.csr" "$name.ext"
 done
+# публичная пара edge: локально — тот же dev-сертификат; на сервере её заменяет Let's Encrypt (make cert)
+[ -f public.crt ] || { cp edge.crt public.crt; cp edge.key public.key; }
 echo "dev PKI ready in $OUT"

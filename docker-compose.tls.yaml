@@ -3,6 +3,7 @@ x-certs: &certs ./deploy/tls:/certs:ro
 services:
   shifts-api:
     environment:
+      KEYCLOAK_PUBLIC_URL: ${PUBLIC_ORIGIN:-https://localhost}/auth  # issuer токенов — публичный адрес за edge
       SCHED_TLS_ENABLED: "true"
       SCHED_TLS_REQUIRE_CLIENT_CERT: "true"
       SCHED_TLS_CA_PATH: /certs/ca.crt
@@ -12,17 +13,34 @@ services:
     ports: !override []
   shifts-worker:
     environment:
+      KEYCLOAK_PUBLIC_URL: ${PUBLIC_ORIGIN:-https://localhost}/auth
       SCHED_TLS_ENABLED: "true"
       SCHED_TLS_CA_PATH: /certs/ca.crt
       SCHED_TLS_CERT_PATH: /certs/shifts-worker.crt
       SCHED_TLS_KEY_PATH: /certs/shifts-worker.key
     volumes: [*certs]
   web:
+    build:
+      args:
+        VITE_KEYCLOAK_URL: ${PUBLIC_ORIGIN:-https://localhost}/auth  # браузер ходит в Keycloak через edge, один origin
     ports: !override []  # снаружи только edge: прямой 8080 закрыт
+  keycloak:
+    environment:
+      KC_HOSTNAME: ${PUBLIC_ORIGIN:-https://localhost}/auth
+    ports: !override []  # снаружи Keycloak доступен только через edge по /auth
   edge:
     image: nginx:1.27-alpine
     volumes:
       - ./deploy/edge/nginx.conf:/etc/nginx/nginx.conf:ro
       - *certs
-    ports: ["443:443"]
-    depends_on: [shifts-api, web]
+      - certbot_www:/var/www/certbot:ro  # ACME webroot для продления сертификата (make cert-renew)
+    ports: ["80:80", "443:443"]
+    depends_on: [shifts-api, web, keycloak]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- --no-check-certificate https://127.0.0.1/health >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  certbot_www:

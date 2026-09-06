@@ -44,7 +44,7 @@ make dev-seed                 # демо-организация на стенд�
 ```
 
 Адреса по умолчанию: web `http://localhost:8080`, API `http://localhost:8000/api/v1`, Keycloak
-`http://localhost:8180` (realm `shifts`, клиент `web`), Mailpit `http://localhost:8025`. Первый вход
+`http://localhost:8180/auth` (realm `shifts`, клиент `web`), Mailpit `http://localhost:8025`. Первый вход
 владельца — логином из stdout `provision_organization` (пароль показывается один раз, при входе Keycloak ничего не спрашивает сверх логина и пароля); далее логины
 сотрудникам выдаёт администратор в интерфейсе. Режим разработки — `make dev-up` (оверлей `docker-compose.dev.yaml`): те же образы, исходники `shifts`,
 `sched_services` и `web` смонтированы, API и воркер перезапускаются при правке кода, `web` — Vite dev-сервер с HMR на
@@ -53,6 +53,20 @@ make dev-seed                 # демо-организация на стенд�
 (окружение — `scripts/dev-env.sh`). TLS/mTLS-оверлей и edge-nginx — `make stack-up-tls`
 ([docs/edge/README.md](docs/edge/README.md)). Локальная разработка без контейнеров описана в
 [shifts/README.md](shifts/README.md) и [web/README.md](web/README.md).
+
+## Сервер с доменом
+
+`make dev` — только для разработки: без TLS, без edge, порты 5174 и 8000. На сервере нужен прод-режим:
+
+```bash
+cp .env.example .env          # настоящие пароли и секреты; PUBLIC_ORIGIN=https://scheduler.example.ru; LETSENCRYPT_EMAIL
+make prod                     # PKI для mTLS, сертификат Let's Encrypt, образы, периферия, миграции, стек за edge на 80/443
+```
+
+DNS домена должен указывать на сервер, порты 80 и 443 — свободны. `make prod` повторяем при обновлении кода;
+продление сертификата — `make cert-renew` в cron сервера раз в сутки. Первую организацию и владельца создаёт
+`provision_organization` (команду печатает `make prod`), либо `SEED_DEMO=yes` в `.env` сажает демо-данные.
+Снаружи открыт только edge: приложение по `https://<домен>`, Keycloak по `https://<домен>/auth`.
 
 ## Структура
 

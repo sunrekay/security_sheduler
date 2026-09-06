@@ -66,8 +66,13 @@ services:
     environment:
       KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
-      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180/auth}
       KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_RELATIVE_PATH: /auth  # тот же путь снаружи (edge /auth/) и внутри сети
+      KC_HTTP_MANAGEMENT_RELATIVE_PATH: /  # health на :9000 остаётся по корню
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded  # за edge-nginx; локально без прокси заголовков просто нет
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-https://localhost}  # подставляется в realm: redirect URI и origin клиента web
       KC_FEATURES: organization
       KC_HEALTH_ENABLED: "true"
       SHIFTS_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
@@ -126,7 +131,7 @@ services:
     build:
       context: ./web
       args:  # Vite вшивает VITE_* на этапе сборки, рантайм-переменных у статики нет
-        VITE_KEYCLOAK_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+        VITE_KEYCLOAK_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180/auth}
         VITE_KEYCLOAK_REALM: ${KEYCLOAK_REALM:-shifts}
         VITE_KEYCLOAK_CLIENT_ID: web
     ports: ["8080:80"]

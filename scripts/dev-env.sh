@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/.env"
 POSTGRES_DSN="postgresql+asyncpg://shifts_app:${POSTGRES_APP_PASSWORD}@localhost:5432/shifts"
 REDIS_URL="redis://:${REDIS_PASSWORD}@localhost:6379/0"
-KEYCLOAK_BASE_URL="${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}"
+KEYCLOAK_BASE_URL="${KEYCLOAK_PUBLIC_URL:-http://localhost:8180/auth}"
 SMTP_HOST=localhost
 SMTP_PORT=1025
 PUBLIC_BASE_URL="http://localhost:5174"

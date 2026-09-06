@@ -53,7 +53,7 @@ cat <<SUMMARY
 Готово.
   Приложение   http://localhost:5174     (HMR; /api проксируется в shifts-api)
   API          http://localhost:8000/api/v1
-  Keycloak     http://localhost:8180     realm shifts
+  Keycloak     http://localhost:8180/auth     realm shifts
   Mailpit      http://localhost:8025
   Логины       demo.owner, demo.admin, demo.commander, demo.guard1…demo.guard5 — пароль demo2026
   Логи         make dev-logs    Остановить приложение: make dev-down    Прод-вид через edge/HTTPS: make stack-up-tls

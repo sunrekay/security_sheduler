@@ -2,8 +2,9 @@
 COMPOSE     = docker compose --env-file .env -f docker-compose.yaml
 COMPOSE_TLS = $(COMPOSE) -f docker-compose.tls.yaml
 COMPOSE_DEV = $(COMPOSE) -f docker-compose.dev.yaml
+COMPOSE_ALL = $(COMPOSE) -f docker-compose.tls.yaml -f docker-compose.dev.yaml --profile test --profile tools  # все файлы: down/clean видят каждый сервис и том
 
-.PHONY: help dev up stack-up stack-up-tls dev-up dev-seed dev-logs dev-down build test test-shifts test-sched-services lint e2e migrate tools logs down clean
+.PHONY: help dev prod cert cert-renew up stack-up stack-up-tls dev-up dev-seed dev-logs dev-down build test test-shifts test-sched-services lint e2e migrate tools logs down clean
 
 .DEFAULT_GOAL := help
 
@@ -12,6 +13,15 @@ help: ## список команд
 
 dev: ## всё одной командой: .env, образы, периферия, миграции, dev-режим, демо-данные, адреса и логины
 	./scripts/dev-start.sh
+
+prod: ## сервер с доменом одной командой: проверка .env, PKI, сертификат Let's Encrypt, образы, стек за edge
+	./scripts/prod-start.sh
+
+cert: ## выпустить сертификат Let's Encrypt для PUBLIC_ORIGIN (edge остановлен, порт 80 свободен)
+	@set -a; . ./.env; set +a; ./scripts/cert.sh issue "$${PUBLIC_ORIGIN#https://}" "$$LETSENCRYPT_EMAIL"
+
+cert-renew: ## продлить сертификат через webroot edge и перечитать nginx (в cron сервера раз в сутки)
+	./scripts/cert.sh renew
 
 up: ## только периферия + миграции
 	$(COMPOSE) up -d --wait postgres redis keycloak mailpit
@@ -64,7 +74,7 @@ logs: ## логи всего стека
 	$(COMPOSE) logs -f --tail 100
 
 down: ## остановить стек
-	$(COMPOSE_TLS) --profile test --profile tools down --remove-orphans
+	$(COMPOSE_ALL) down --remove-orphans
 
 clean: ## остановить стек и удалить тома (данные!)
-	$(COMPOSE_TLS) --profile test --profile tools down -v --remove-orphans
+	$(COMPOSE_ALL) down -v --remove-orphans

@@ -34,7 +34,7 @@ services:
     build: !reset null
     working_dir: /app
     environment:
-      VITE_KEYCLOAK_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+      VITE_KEYCLOAK_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180/auth}
       VITE_KEYCLOAK_REALM: ${KEYCLOAK_REALM:-shifts}
       VITE_KEYCLOAK_CLIENT_ID: web
       VITE_API_TARGET: http://shifts-api:8000

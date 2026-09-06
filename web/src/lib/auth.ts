@@ -1,7 +1,7 @@
 // OIDC Authorization Code + PKCE через Keycloak (клиент web). Токен обновляется тихо, роли приходят из GET /me.
 import { UserManager, WebStorageStateStore, type User } from "oidc-client-ts";
 
-const kc = import.meta.env.VITE_KEYCLOAK_URL ?? "http://localhost:8180";
+const kc = import.meta.env.VITE_KEYCLOAK_URL ?? "http://localhost:8180/auth";
 const realm = import.meta.env.VITE_KEYCLOAK_REALM ?? "shifts";
 
 export const userManager = new UserManager({
