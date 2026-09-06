@@ -170,7 +170,8 @@ async def test_filters_on_assign(world: World):
             )
 
 
-async def test_previous_occupant_cannot_take_back(world: World):
+async def test_previous_occupant_returns_by_booking_but_is_not_a_candidate(world: World):
+    """ADR 0015: бывший сотрудник места не кандидат поиска и не видит место на доске, но вернуться бронированием может."""
     _, seat = await world.duty(days_ahead(2), employee=world.guards[0])
     commander = world.actor(world.commander)
     async with world.uow() as uow:
@@ -179,9 +180,22 @@ async def test_previous_occupant_cannot_take_back(world: World):
         )
         assert view.version.status is e.SeatStatus.SEARCHING and search is not None
     async with world.uow() as uow:
-        with pytest.raises(NotEligibleError) as exc:
-            await world.container.staffing.book(uow, world.actor(world.guards[0]), seat.id, view.version.version_no)
-        assert "F_OVERLAP" in exc.value.details["filters"]
+        employee = await uow.employees.get_by_id(world.guards[0].id)
+        pair = await uow.seats.with_duty(seat.id)
+        assert employee is not None and pair is not None
+        automatic = await world.container.staffing._engine.evaluate(uow, employee, *pair, automatic=True)
+        assert "F_OVERLAP" in automatic.excluded_by
+        board = await world.container.staffing.board(
+            uow, world.actor(world.guards[0]), start=FROZEN_NOW, end=FROZEN_NOW + timedelta(days=7)
+        )
+        assert board == []
+    async with world.uow() as uow:
+        returned = await world.container.staffing.book(
+            uow, world.actor(world.guards[0]), seat.id, view.version.version_no
+        )
+        assert returned.version.employee_id == world.guards[0].id and returned.version.source is e.VersionSource.BOOKING
+        refreshed = await uow.searches.get_by_id(search.id)
+        assert refreshed.state is e.SearchState.FILLED and refreshed.close_reason is e.CloseReason.BOOKED
 
 
 async def test_rls_isolation_direct_sql(world: World):

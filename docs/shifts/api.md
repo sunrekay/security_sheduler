@@ -40,7 +40,7 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 | `GET,POST /schedule-templates`; `PATCH /schedule-templates/{id}` | `admin` | шаблоны |
 | `GET,POST /schedule-assignments`; `PATCH /schedule-assignments/{id}` | `admin` | назначения графика (`valid_to`) |
 | `GET /duties?from&to&team_id\|site_id`; `POST /duties/{id}/cancel` | `commander`, `admin`, `owner` | наряды команды |
-| `GET /seats/mine?from&to` | все с `is_schedulable` | свои места |
+| `GET /seats/mine?from&to` | все с `is_schedulable` | свои места и места, от которых вызывающий отказался, пока они свободны (`absence`, ADR 0015) |
 | `GET /seats/open?from&to` | `guard`, `commander` | доска: открытые места, доступные вызывающему |
 | `GET /seats/{id}`; `GET /seats/{id}/versions` | по области | место и история |
 | `POST /seats/{id}/confirm` | сотрудник места | подтверждение своей смены |
@@ -50,7 +50,7 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 | `POST /seats/{id}/assign` | `commander`, `admin` | назначение вручную |
 | `POST /seats/{id}/attendance` | `commander`, `admin` | факт выхода |
 | `POST /seats/{id}/search`; `POST /searches/{id}/stop` | `commander`, `admin` | запуск и остановка поиска |
-| `GET /searches?state`; `GET /searches/{id}` | `commander`, `admin`, `owner` | поиски, кандидаты, предложения |
+| `GET /searches?state`; `GET /searches/{id}` | `commander`, `admin`, `owner` | поиски со сводкой места (`site_name`, `resource_name`, `window_code`, `starts_at`, `ends_at`, `timezone`, `replaced_employee_name`, `candidates_total` — ADR 0017), кандидаты и предложения (с `employee_name`, ADR 0016) |
 | `GET,PUT /organization/settings`; `GET,PUT /organization/labor-policy` | `admin`, `owner` | настройки |
 | `GET /reports/staffing`, `/reports/absences`, `/reports/searches`, `/reports/hours?format=json\|xlsx` | `owner`, `admin`; `commander` по командам | сводки |
 | `POST /webhooks/telegram`, `/webhooks/max`, `/webhooks/voice/{provider}` | провайдер | входящие события |
@@ -87,11 +87,16 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
     "comment": null,
     "rule_warnings": [],
     "effective_from": null,
-    "created_at": "2026-09-08T14:02:11Z"
+    "created_at": "2026-09-08T14:02:11Z",
+    "actor_employee_id": null,
+    "employee_name": null,
+    "actor_name": null
   }
 }
 ```
 
+Рядом с идентификаторами версия несёт имена: `employee_name` и `actor_name` (`null`, когда сотрудник
+скрыт или отсутствует) — ADR 0016; кандидаты и предложения `GET /searches/{id}` несут `employee_name`.
 Для `guard` поле `employee_id` в чужих версиях не возвращается, кроме мест того же наряда:
 напарника по наряду сотрудник видит. В ответе `GET /seats/open` к
 представлению добавляется `"warnings": ["R_WEEKLY_REST"]` — предупреждения для вызывающего.
@@ -99,6 +104,12 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 Поле `replacement` (bool): у места уже была версия с сотрудником и сейчас оно свободно — внеплановая
 смена после отказа или невыхода; `false` — место не закрыто графиком. Интерфейс охранника показывает
 внеплановые смены отдельным разделом.
+
+Поле `absence` (объект или `null`) заполняется только в `GET /seats/mine`: отказ вызывающего от этого места
+(или его невыход, зафиксированный командиром), пока место свободно — `reason_code` (`sick`, `family`, `transport`,
+`other`), `comment` (string ≤ 500 или `null`), `reported_at` (UTC, ISO-8601). У такого места версия `open`,
+`searching` или `escalated` и `replacement = true`; вернуться на него — `POST /seats/{id}/book` с текущим
+`base_version_no`. Место, занятое другим сотрудником, в список не попадает (ADR 0015).
 
 ## Операции с местом
 
@@ -119,6 +130,8 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
   `escalated`, либо `base_version_no` устарел), `SEAT_TAKEN`, `NOT_ELIGIBLE` (`F_STATUS`, `F_CLEARANCE`,
   `F_OVERLAP`), `RULE_BLOCKED`, `SERVICE_UNAVAILABLE`.
 - Идемпотентность: через `base_version_no`. Лимит: 30 запросов в минуту на сотрудника.
+- Возврат на свою смену после отказа — то же бронирование: при `source = booking` и `manual` бывший
+  сотрудник места не исключается фильтром `F_OVERLAP` (ADR 0015); кандидатом поиска он по-прежнему не становится.
 
 ### `POST /seats/{seat_id}/absence`
 
@@ -205,7 +218,8 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 
 - Ответ `200`: как у `POST /seats/{seat_id}/absence`: `seat` с версией `open` или `searching`,
   `source = "confirmation"`, и `search` либо `null`. Запись `absences` получает
-  `reported_via = confirmation_inapp`.
+  `reported_via = confirmation_inapp`. Отказ обратим: пока место свободно, оно остаётся в `GET /seats/mine`
+  с полем `absence` (ADR 0015).
 - Ошибки: `SEAT_NOT_FOUND`, `FORBIDDEN`, `SEAT_STATE_CONFLICT` (статус не `planned`/`confirmed`, либо
   `now ≥ starts_at`), `VALIDATION`.
 - Идемпотентность: через `base_version_no`. Лимит: нет.

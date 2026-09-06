@@ -1,8 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ROLE_LABEL, type Employee } from "../lib/api";
+import { EMPLOYEE_STATUS_TEXT } from "../components/labels";
+import { api, ROLE_LABEL, type ApiError, type Employee } from "../lib/api";
 import { useOrgTz } from "../lib/cabinet";
 import { todayKey } from "../lib/tz";
+import { useToast } from "../lib/toast";
+import { Check } from "../lib/icons";
+import { ConfirmSheet } from "../components/ConfirmSheet";
 import { ErrorText, useForm } from "../lib/ui";
 
 interface Clearance { clearance_id: string; site_id: string; granted_at: string; expires_at: string | null }
@@ -10,7 +14,6 @@ interface Site { site_id: string; name: string }
 
 export default function Employees() {
   const queryClient = useQueryClient();
-  const today = todayKey(useOrgTz());
   const list = useQuery({ queryKey: ["employees"], queryFn: () => api.get<{ items: Employee[] }>("/employees?limit=200") });
   const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.get<Site[]>("/sites") });
   const form = useForm({ full_name: "", role: "guard", phone: "" });
@@ -31,11 +34,7 @@ export default function Employees() {
     onSuccess: (data, vars) => setIssued({ username: list.data?.items.find((e) => e.employee_id === vars.id)?.login ?? "тот же", password: data.password }),
   });
   const status = useMutation({ mutationFn: ({ id, value }: { id: string; value: string }) => api.patch(`/employees/${id}`, { status: value }), onSuccess: refresh });
-  const grant = useMutation({
-    mutationFn: ({ id, siteId }: { id: string; siteId: string }) => api.post(`/employees/${id}/clearances/${siteId}`, { granted_at: today }),
-    onSuccess: refresh,
-  });
-  const error = list.error ?? create.error ?? login.error ?? reset.error ?? status.error ?? grant.error;
+  const error = list.error ?? create.error ?? login.error ?? reset.error ?? status.error;
   return (
     <>
       <h1>Сотрудники</h1>
@@ -46,7 +45,7 @@ export default function Employees() {
             {(["guard", "commander", "admin", "owner"] as const).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
           </select>
         </label>
-        <label>Телефон E.164<input placeholder="+79001234567" pattern="^\+[1-9][0-9]{7,14}$" {...form.bind("phone")} /></label>
+        <label>Телефон<input placeholder="+79001234567" pattern="^\+[1-9][0-9]{7,14}$" title="Телефон в международном формате: +79001234567" {...form.bind("phone")} /></label>
         <button type="submit" disabled={create.isPending}>Добавить</button>
       </form>
       {issued && (
@@ -66,7 +65,7 @@ export default function Employees() {
                 <td>{ROLE_LABEL[emp.role]}</td>
                 <td>
                   <select value={emp.status} onChange={(e) => status.mutate({ id: emp.employee_id, value: e.target.value })}>
-                    {["active", "on_leave", "suspended", "dismissed"].map((s) => <option key={s} value={s}>{s}</option>)}
+                    {["active", "on_leave", "suspended", "dismissed"].map((s) => <option key={s} value={s}>{EMPLOYEE_STATUS_TEXT[s]}</option>)}
                   </select>
                 </td>
                 <td>{emp.phone ?? "—"}</td>
@@ -74,7 +73,7 @@ export default function Employees() {
                   {emp.has_login ? emp.login : <LoginIssue onIssue={(name, password) => login.mutate({ id: emp.employee_id, loginName: name, password })} />}
                   {emp.has_login && <PasswordReset onReset={(password) => reset.mutate({ id: emp.employee_id, password })} />}
                 </td>
-                <td><Clearances employeeId={emp.employee_id} sites={sites.data ?? []} onGrant={(siteId) => grant.mutate({ id: emp.employee_id, siteId })} /></td>
+                <td><Clearances employeeId={emp.employee_id} sites={sites.data ?? []} /></td>
                 <td className="meta">{emp.note}</td>
               </tr>
             ))}
@@ -92,7 +91,7 @@ function LoginIssue({ onIssue }: { onIssue: (login: string, password: string) =>
   const [password, setPassword] = useState("");
   return (
     <span className="row">
-      <input placeholder="логин" pattern="^[a-z][a-z0-9_]{2,31}$" value={value} onChange={(e) => setValue(e.target.value)} style={{ width: 110 }} />
+      <input placeholder="логин" pattern="^[a-z][a-z0-9_]{2,31}$" title="Логин: латинские строчные буквы, цифры и _, от 3 до 32 символов, первая — буква" value={value} onChange={(e) => setValue(e.target.value)} style={{ width: 110 }} />
       <input placeholder="пароль" title={PASSWORD_HINT} value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: 130 }} />
       <button className="secondary" disabled={!value} onClick={() => { onIssue(value, password); setPassword(""); }}>выдать</button>
     </span>
@@ -114,18 +113,50 @@ function PasswordReset({ onReset }: { onReset: (password: string) => void }) {
   );
 }
 
-function Clearances({ employeeId, sites, onGrant }: { employeeId: string; sites: Site[]; onGrant: (siteId: string) => void }) {
+function Clearances({ employeeId, sites }: { employeeId: string; sites: Site[] }) {
+  // Допуск — переключатель: выдать одним касанием, отозвать после подтверждения (отзыв открывает будущие смены на объекте).
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const today = todayKey(useOrgTz());
+  const [revoking, setRevoking] = useState<Site | null>(null);
   const list = useQuery({ queryKey: ["clearances", employeeId], queryFn: () => api.get<Clearance[]>(`/employees/${employeeId}/clearances`) });
-  const revoke = useMutation({ mutationFn: (siteId: string) => api.del(`/employees/${employeeId}/clearances/${siteId}`), onSuccess: () => queryClient.invalidateQueries({ queryKey: ["clearances", employeeId] }) });
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ["clearances", employeeId] });
+  const fail = (e: ApiError) => { toast("bad", e.message); refresh(); };
+  const grant = useMutation({
+    mutationFn: (siteId: string) => api.post(`/employees/${employeeId}/clearances/${siteId}`, { granted_at: today }),
+    onSuccess: () => { toast("ok", "Допуск выдан"); refresh(); },
+    onError: fail,
+  });
+  const revoke = useMutation({
+    mutationFn: (siteId: string) => api.del(`/employees/${employeeId}/clearances/${siteId}`),
+    onSuccess: () => { setRevoking(null); toast("ok", "Допуск отозван"); refresh(); },
+    onError: fail,
+  });
   const granted = new Set(list.data?.map((c) => c.site_id));
+  const busy = grant.isPending || revoke.isPending;
   return (
-    <span className="row">
-      {sites.map((site) => (
-        <button key={site.site_id} className={granted.has(site.site_id) ? "" : "secondary"} onClick={() => (granted.has(site.site_id) ? revoke.mutate(site.site_id) : onGrant(site.site_id))}>
-          {site.name}
-        </button>
-      ))}
-    </span>
+    <>
+      <span className="row">
+        {sites.map((site) => {
+          const has = granted.has(site.site_id);
+          return (
+            <button key={site.site_id} type="button" className={`clearance${has ? "" : " secondary"}`} aria-pressed={has} disabled={busy} title={has ? "Допуск есть, нажмите, чтобы отозвать" : "Допуска нет, нажмите, чтобы выдать"} onClick={() => (has ? setRevoking(site) : grant.mutate(site.site_id))}>
+              {has && <Check />} {site.name}
+            </button>
+          );
+        })}
+        {sites.length === 0 && <span className="meta">объектов пока нет</span>}
+      </span>
+      <ConfirmSheet
+        open={revoking !== null}
+        title={`Отозвать допуск на «${revoking?.name ?? ""}»?`}
+        text="Сотрудник перестанет попадать в наряды этого объекта, а его будущие смены там откроются для замены."
+        confirmLabel="Отозвать допуск"
+        danger
+        busy={revoke.isPending}
+        onClose={() => setRevoking(null)}
+        onConfirm={() => revoking && revoke.mutate(revoking.site_id)}
+      />
+    </>
   );
 }

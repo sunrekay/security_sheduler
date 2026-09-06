@@ -4,10 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, type Me, type Notification } from "./lib/api";
 import { currentUser, login, logout, userManager } from "./lib/auth";
 import { CABINETS, CabinetProvider, TzProvider, type Cabinet, type CabinetKey } from "./lib/cabinet";
-import { Bell, Calendar, Chart, Grid, Home, Pin, Search, Settings as SettingsIcon, Shield, Sparkles, User, Users } from "./lib/icons";
+import { Bell, Calendar, Chart, Home, Pin, Search, Settings as SettingsIcon, Sparkles, User, Users } from "./lib/icons";
 import { TabBar, type TabItem } from "./components/TabBar";
 import GuardHome from "./pages/GuardHome";
-import Board from "./pages/Board";
 import Feed from "./pages/Feed";
 import Profile from "./pages/Profile";
 import Replacements from "./pages/Replacements";
@@ -86,23 +85,15 @@ export default function App() {
   return <Shell />;
 }
 
-function navFor(me: Me, cabinet: Cabinet, unread: number): TabItem[] {
+function navFor(cabinet: Cabinet, unread: number): TabItem[] {
   const b = cabinet.base;
   const feed: TabItem = { to: `${b}/feed`, label: "События", icon: Bell, badge: unread }; // короче «Уведомлений»: влезает в бар на 320 px
   const profile: TabItem = { to: `${b}/profile`, label: "Профиль", icon: User };
-  const my: TabItem[] = me.is_schedulable
-    ? [
-        { to: `${b}/my`, label: "Мои смены", icon: Shield },
-        { to: `${b}/replacements`, label: "Замены", icon: Sparkles },
-        { to: `${b}/board`, label: "Доска", icon: Grid },
-      ]
-    : [];
   switch (cabinet.key) {
     case "guard":
       return [
         { to: b, label: "Смены", icon: Calendar, end: true },
         { to: `${b}/replacements`, label: "Замены", icon: Sparkles },
-        { to: `${b}/board`, label: "Доска", icon: Grid },
         feed,
         profile,
       ];
@@ -112,8 +103,7 @@ function navFor(me: Me, cabinet: Cabinet, unread: number): TabItem[] {
         { to: `${b}/searches`, label: "Поиски", icon: Search },
         { to: `${b}/subordinates`, label: "Подчинённые", icon: Users },
         feed,
-        { to: `${b}/reports`, label: "Сводки", icon: Chart },
-        ...my,
+        { to: `${b}/reports`, label: "Сводки", icon: Chart }, // личных разделов у командира нет (ADR 0016)
         profile,
       ];
     case "admin":
@@ -156,7 +146,7 @@ function CabinetRoutes({ me, cabinet }: { me: Me; cabinet: Cabinet }) {
         <Routes>
           <Route index element={<GuardHome me={me} />} />
           <Route path="replacements" element={<Replacements />} />
-          <Route path="board" element={<Board />} />
+          <Route path="board" element={<Navigate to={`${cabinet.base}/replacements`} replace />} /> {/* адрес до ADR 0014 */}
           {shared}
         </Routes>
       );
@@ -167,9 +157,6 @@ function CabinetRoutes({ me, cabinet }: { me: Me; cabinet: Cabinet }) {
           <Route path="searches" element={<Searches />} />
           <Route path="subordinates" element={<Subordinates />} />
           <Route path="subordinates/:employeeId" element={<SubordinateSchedule />} />
-          {me.is_schedulable && <Route path="my" element={<GuardHome me={me} />} />}
-          {me.is_schedulable && <Route path="replacements" element={<Replacements />} />}
-          {me.is_schedulable && <Route path="board" element={<Board />} />}
           <Route path="reports" element={<Reports />} />
           {shared}
         </Routes>
@@ -219,7 +206,7 @@ export function CabinetApp({ me, cabinet }: { me: Me; cabinet: Cabinet }) {
             <Route path="*" element={<Navigate to={cabinet.base} replace />} />
           </Routes>
         </main>
-        <TabBar items={navFor(me, cabinet, unread)} context={`${me.full_name} · ${me.organization_name}`} />
+        <TabBar items={navFor(cabinet, unread)} context={`${me.full_name} · ${me.organization_name}`} />
       </div>
       </TzProvider>
     </CabinetProvider>

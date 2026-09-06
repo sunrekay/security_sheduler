@@ -12,10 +12,13 @@ import { WeekStrip, type DayDot, type WeekDay } from "../components/WeekStrip";
 import { StatTiles } from "../components/StatTiles";
 import { DeclineSheet } from "../components/DeclineSheet";
 import { EmptyState, Skeleton } from "../components/EmptyState";
-import { MonthCalendar, monthGrid, summarize } from "../components/MonthCalendar";
+import { MonthCalendar, monthGrid, summarizeMine } from "../components/MonthCalendar";
+import { REASON_TEXT } from "../components/labels";
 
 const ACTIVE = new Set(["planned", "confirmed"]);
 const COUNTED = new Set(["planned", "confirmed", "completed"]);
+/** ADR 0015: свой отказ — место без сотрудника с записью absence; пока оно свободно, можно вернуться. */
+const declinedOf = (s: Seat) => s.absence !== null && s.version.employee_id === null;
 
 export default function GuardHome({ me }: { me: Me }) {
   const navigate = useNavigate();
@@ -37,6 +40,7 @@ export default function GuardHome({ me }: { me: Me }) {
   const seats = useQuery({ queryKey: ["my-seats", range], queryFn: () => api.get<Seat[]>(`/seats/mine?from=${range.from}&to=${range.to}`) });
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["my-seats"] });
+    queryClient.invalidateQueries({ queryKey: ["board"] });
     queryClient.invalidateQueries({ queryKey: ["feed"] });
   };
   const confirm = useMutation({
@@ -47,17 +51,24 @@ export default function GuardHome({ me }: { me: Me }) {
   const decline = useMutation({
     mutationFn: ({ seat, reason, comment }: { seat: Seat; reason: string; comment: string }) =>
       api.post(`/seats/${seat.seat_id}/decline`, { base_version_no: seat.version.version_no, reason_code: reason, comment: comment || undefined }),
-    onSuccess: () => { setDeclining(null); toast("info", "Командир предупреждён, ищем замену"); refresh(); },
+    onSuccess: () => { setDeclining(null); toast("info", "Командир предупреждён, ищем замену. Передумаете — вернуться можно, пока место свободно"); refresh(); },
     onError: (e: ApiError) => { toast("bad", e.message); refresh(); },
   });
+  const comeBack = useMutation({ // возврат после отказа — обычное бронирование текущей версии (ADR 0015)
+    mutationFn: (seat: Seat) => api.post(`/seats/${seat.seat_id}/book`, { base_version_no: seat.version.version_no }),
+    onSuccess: () => { toast("ok", "Вы снова на смене"); refresh(); },
+    onError: (e: ApiError) => { toast("bad", e.code === "SEAT_TAKEN" ? "Место уже занял другой" : e.message); refresh(); },
+  });
 
-  const mine = useMemo(() => (seats.data ?? []).filter((s) => s.version.employee_id === me.employee_id), [seats.data, me.employee_id]);
+  const mine = useMemo(() => (seats.data ?? []).filter((s) => s.version.employee_id === me.employee_id || declinedOf(s)), [seats.data, me.employee_id]);
   const now = Date.now();
   const dayOf = (s: Seat) => dayKey(s.duty.starts_at, s.duty.timezone);
+  const byStart = (a: Seat, b: Seat) => a.duty.starts_at.localeCompare(b.duty.starts_at);
   const upcoming = useMemo(
-    () => mine.filter((s) => ACTIVE.has(s.version.status) && new Date(s.duty.ends_at).getTime() > now).sort((a, b) => a.duty.starts_at.localeCompare(b.duty.starts_at)),
+    () => mine.filter((s) => ACTIVE.has(s.version.status) && new Date(s.duty.ends_at).getTime() > now).sort(byStart),
     [mine, now],
   );
+  const declinedAhead = useMemo(() => mine.filter((s) => declinedOf(s) && new Date(s.duty.starts_at).getTime() > now).sort(byStart), [mine, now]);
   const next = upcoming[0];
   const stats = useMemo(() => {
     const inMonth = mine.filter((s) => COUNTED.has(s.version.status) && monthKey(dayOf(s)) === thisMonth);
@@ -70,14 +81,15 @@ export default function GuardHome({ me }: { me: Me }) {
       Array.from({ length: 7 }, (_, i) => {
         const key = addDaysKey(today, i);
         const dots = upcoming.filter((s) => dayOf(s) === key).map((s): DayDot => (isNight(s.duty.starts_at, s.duty.timezone) ? "night" : "shift"));
-        return { key, dots };
+        const declined = declinedAhead.filter((s) => dayOf(s) === key).map((): DayDot => "declined");
+        return { key, dots: [...dots, ...declined] };
       }),
-    [today, upcoming],
+    [today, upcoming, declinedAhead],
   );
   const listed = useMemo(() => {
-    if (selected) return mine.filter((s) => dayOf(s) === selected && s.version.status !== "cancelled").sort((a, b) => a.duty.starts_at.localeCompare(b.duty.starts_at));
-    return upcoming.filter((s) => s !== next);
-  }, [mine, upcoming, next, selected]);
+    if (selected) return mine.filter((s) => dayOf(s) === selected && s.version.status !== "cancelled").sort(byStart);
+    return [...upcoming.filter((s) => s !== next), ...declinedAhead].sort(byStart);
+  }, [mine, upcoming, declinedAhead, next, selected]);
   const groups = useMemo(() => {
     const map = new Map<string, Seat[]>();
     for (const s of listed) {
@@ -87,6 +99,7 @@ export default function GuardHome({ me }: { me: Me }) {
     return [...map.entries()];
   }, [listed, today]);
   const completed = mine.filter((s) => s.version.status === "completed");
+  const mineByDay = useMemo(() => summarizeMine(mine, dayKey, me.employee_id), [mine, me.employee_id]);
 
   return (
     <>
@@ -108,22 +121,34 @@ export default function GuardHome({ me }: { me: Me }) {
       {view === "week" ? (
         <WeekStrip days={week} today={today} selected={selected} onSelect={setSelected} />
       ) : (
-        <MonthCalendar month={month} today={today} onMonthChange={setMonth} selected={selected} onSelect={(d) => setSelected(selected === d ? null : d)} summaries={summarize(mine, dayKey)} compact loading={seats.isLoading} />
+        <MonthCalendar month={month} today={today} onMonthChange={setMonth} selected={selected} onSelect={(d) => setSelected(selected === d ? null : d)} mine={mineByDay} compact loading={seats.isLoading} />
       )}
       {selected && groups.length === 0 && <EmptyState title="В этот день смен нет" />}
       {groups.map(([label, items]) => (
         <section key={label}>
           <h2>{label}</h2>
-          {items.map((seat) => (
-            <ShiftCard key={seat.seat_id} seat={seat} onClick={() => navigate(seatLink(seat.seat_id))}>
-              {seat.version.status === "planned" && (
-                <button onClick={(e) => { e.stopPropagation(); confirm.mutate(seat); }} disabled={confirm.isPending}>Выйду</button>
-              )}
-              {ACTIVE.has(seat.version.status) && new Date(seat.duty.starts_at).getTime() > now && (
-                <button className="secondary" onClick={(e) => { e.stopPropagation(); setDeclining(seat); }} disabled={decline.isPending}>Не смогу</button>
-              )}
-            </ShiftCard>
-          ))}
+          {items.map((seat) => {
+            const future = new Date(seat.duty.starts_at).getTime() > now;
+            return (
+              <ShiftCard key={seat.seat_id} seat={seat} onClick={() => navigate(seatLink(seat.seat_id))}>
+                {declinedOf(seat) && seat.absence && (
+                  <p className="meta declined-note">
+                    Вы отказались: {REASON_TEXT[seat.absence.reason_code] ?? seat.absence.reason_code}.{" "}
+                    {future ? "Вернуться можно, пока место свободно." : "Смена уже началась."}
+                  </p>
+                )}
+                {declinedOf(seat) && future && (
+                  <button onClick={(e) => { e.stopPropagation(); comeBack.mutate(seat); }} disabled={comeBack.isPending}>Вернуться на смену</button>
+                )}
+                {seat.version.status === "planned" && (
+                  <button onClick={(e) => { e.stopPropagation(); confirm.mutate(seat); }} disabled={confirm.isPending}>Выйду</button>
+                )}
+                {ACTIVE.has(seat.version.status) && future && (
+                  <button className="secondary" onClick={(e) => { e.stopPropagation(); setDeclining(seat); }} disabled={decline.isPending}>Не смогу</button>
+                )}
+              </ShiftCard>
+            );
+          })}
         </section>
       ))}
       {!selected && seats.data && <StatTiles month={monthName(thisMonth)} shifts={stats.shifts} hours={stats.hours} nightHours={stats.nightHours} />}

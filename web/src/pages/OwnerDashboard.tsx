@@ -5,30 +5,9 @@ import { useCabinet, useOrgTz } from "../lib/cabinet";
 import { addDaysKey, todayKey } from "../lib/tz";
 import { ErrorText } from "../lib/ui";
 
+import { SEARCH_REPORT_LABEL, formatReportValue } from "../components/labels";
+
 type Row = Record<string, string | number | null>;
-
-const SEARCH_LABEL: Record<string, string> = {
-  total: "всего поисков",
-  filled: "закрыто заменой",
-  escalated: "эскалировано командиру",
-  cancelled: "остановлено",
-  active: "идут сейчас",
-  median_fill_seconds: "время закрытия, медиана",
-  p90_fill_seconds: "время закрытия, 90% случаев",
-  urgent_median_fill_seconds: "срочные: время закрытия, медиана",
-  calls: "звонков (с B-4)",
-  cost_kopecks: "стоимость обзвона (с B-4)",
-};
-
-function formatValue(key: string, value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (key.endsWith("_seconds") && typeof value === "number") {
-    const minutes = Math.round(value / 60);
-    return minutes >= 60 ? `${Math.floor(minutes / 60)} ч ${minutes % 60} мин` : `${minutes} мин`;
-  }
-  if (key === "cost_kopecks" && typeof value === "number") return `${(value / 100).toFixed(2)} ₽`;
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
-}
 
 export default function OwnerDashboard() {
   const { base } = useCabinet();
@@ -60,8 +39,8 @@ export default function OwnerDashboard() {
           <tbody>
             {Object.entries(searches.data ?? {}).map(([key, value]) => (
               <tr key={key}>
-                <td>{SEARCH_LABEL[key] ?? key}</td>
-                <td>{formatValue(key, value)}</td>
+                <td>{SEARCH_REPORT_LABEL[key] ?? key}</td>
+                <td>{formatReportValue(key, value)}</td>
               </tr>
             ))}
           </tbody>

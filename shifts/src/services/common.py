@@ -83,7 +83,7 @@ def new_password(length: int = 12) -> str:
     """Пароль первого входа: буквы и цифры по политике realm; показывается администратору один раз."""
     while True:
         candidate = "".join(secrets.choice(_ALPHABET) for _ in range(length))
-        if any(c.isdigit() for c in candidate) and any(c.isalpha() for c in candidate):
+        if any(c.isdigit() for c in candidate) and any(c.islower() for c in candidate):  # как validate_password
             return candidate
 
 

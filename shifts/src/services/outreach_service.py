@@ -18,6 +18,7 @@ from src.services.labor_rules import Evaluation
 from src.services.notifications_service import NotificationService
 from src.services.schedule import zone
 from src.services.seat_engine import SeatEngine
+from src.services.views import SearchDetailView, SearchView, search_views
 
 
 def _params_for(duty: m.Duty, resource: m.Resource, site: m.Site, seat_id: UUID, **extra: Any) -> dict[str, Any]:
@@ -474,12 +475,12 @@ class OutreachService:
 
     async def list_searches(
         self, uow: ShiftsUnitOfWork, actor: Actor, *, state: e.SearchState | None, limit: int
-    ) -> list[m.Search]:
+    ) -> list[SearchView]:
         if not 1 <= limit <= MAX_PAGE_LIMIT:
             raise DomainValidationError(f"limit вне диапазона 1..{MAX_PAGE_LIMIT}")
         searches = await uow.searches.list_by_org(actor.organization_id, state=state, limit=limit)
         if actor.is_admin:
-            return searches
+            return await search_views(uow, searches)
         team_ids = await uow.teams.commanded_by(actor.employee_id)
         resource_ids = set(await uow.resources.ids_of_teams(team_ids))
         out: list[m.Search] = []
@@ -487,18 +488,19 @@ class OutreachService:
             pair = await uow.seats.with_duty(search.seat_id)
             if pair is not None and pair[1].resource_id in resource_ids:
                 out.append(search)
-        return out
+        return await search_views(uow, out)
 
-    async def get_search(
-        self, uow: ShiftsUnitOfWork, actor: Actor, search_id: UUID
-    ) -> tuple[m.Search, list[m.SearchCandidate], list[m.Offer]]:
+    async def get_search(self, uow: ShiftsUnitOfWork, actor: Actor, search_id: UUID) -> SearchDetailView:
         search = await uow.searches.get_by_id(search_id)
         if search is None:
             raise NotFoundError("search")
         pair = await uow.seats.with_duty(search.seat_id)
         assert pair is not None  # noqa: S101  # FK
         await require_resource_scope(uow, actor, pair[1].resource_id)
-        return search, await uow.candidates.for_search(search.id), await uow.offers.for_search(search.id)
+        candidates = await uow.candidates.for_search(search.id)
+        offers = await uow.offers.for_search(search.id)
+        names = await uow.employees.names_of({c.employee_id for c in candidates} | {o.employee_id for o in offers})
+        return SearchDetailView((await search_views(uow, [search]))[0], candidates, offers, names)
 
     # ------------------------------------------------------------ сводка
 

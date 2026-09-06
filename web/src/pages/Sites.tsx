@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { ErrorText, useForm } from "../lib/ui";
+import { TimezoneSelect, timezoneLabel } from "../components/TimezoneSelect";
 
 interface Site { site_id: string; name: string; address: string | null; timezone: string; is_active: boolean }
 interface Resource { resource_id: string; site_id: string; kind: string; name: string; headcount: number; is_active: boolean }
@@ -29,7 +30,7 @@ export default function Sites() {
           <strong>Новый объект</strong>
           <label>Название<input required {...site.bind("name")} /></label>
           <label>Адрес<input {...site.bind("address")} /></label>
-          <label>Таймзона<input required {...site.bind("timezone")} /></label>
+          <label>Часовой пояс<TimezoneSelect required {...site.bind("timezone")} /></label>
           <button type="submit">Создать</button>
         </form>
         <form className="card grid" onSubmit={(e) => { e.preventDefault(); createResource.mutate(); }}>
@@ -47,14 +48,14 @@ export default function Sites() {
             </select>
           </label>
           <label>Название<input required {...resource.bind("name")} /></label>
-          <label>Мест<input type="number" min={1} max={2} {...resource.bind("headcount")} /></label>
+          <label>Мест на посту (1 или 2)<input type="number" min={1} max={2} {...resource.bind("headcount")} /></label>
           <button type="submit">Создать</button>
         </form>
       </div>
       <ErrorText error={sites.error ?? resources.error ?? createSite.error ?? createResource.error} />
       {sites.data?.map((s) => (
         <section key={s.site_id} className="card">
-          <strong>{s.name}</strong> <span className="meta">{s.address} · {s.timezone}</span>
+          <strong>{s.name}</strong> <span className="meta">{[s.address, timezoneLabel(s.timezone)].filter(Boolean).join(" · ")}</span>
           {resources.data?.filter((r) => r.site_id === s.site_id).map((r) => <ResourceRow key={r.resource_id} resource={r} />)}
         </section>
       ))}

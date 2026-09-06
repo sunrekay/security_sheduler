@@ -1,7 +1,7 @@
 import { keyParts, keyWeekday, type DayKey } from "../lib/tz";
 import { WEEKDAYS } from "../lib/format";
 
-export type DayDot = "shift" | "night" | "open";
+export type DayDot = "shift" | "night" | "open" | "declined";
 export interface WeekDay { key: DayKey; dots: DayDot[] }
 
 export function WeekStrip({ days, today, selected, onSelect }: { days: WeekDay[]; today: DayKey; selected: DayKey | null; onSelect: (d: DayKey | null) => void }) {

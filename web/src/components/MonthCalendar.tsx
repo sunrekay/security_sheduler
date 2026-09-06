@@ -1,17 +1,30 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
-import { ArrowLeft, Check, ChevronRight } from "../lib/icons";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { ArrowLeft, Check, ChevronRight, Clock, X } from "../lib/icons";
 import { addDaysKey, addMonthsKey, compareKeys, daysInMonth, keyOf, keyParts, keyWeekday, monthKey, type DayKey } from "../lib/tz";
 import { MONTHS, MONTHS_GEN, WEEKDAYS_FULL, plural } from "../lib/format";
 
+/** Команда: укомплектованность нарядов дня (командир, администратор, график подчинённого). */
 export interface DaySummary {
   duties: number; // нарядов в дне (уникальные duty_id, без отменённых)
   total: number; // мест в них
   staffed: number; // planned + confirmed
+  confirmed: number; // сотрудник подтвердил (ADR 0017)
+  unconfirmed: number; // planned: ещё не подтвердил — состояние по умолчанию
   open: number; // open + searching
   alert: number; // escalated + no_show
   done: number; // completed
 }
-const EMPTY: DaySummary = { duties: 0, total: 0, staffed: 0, open: 0, alert: 0, done: 0 };
+const EMPTY: DaySummary = { duties: 0, total: 0, staffed: 0, confirmed: 0, unconfirmed: 0, open: 0, alert: 0, done: 0 };
+/** Свои смены (ADR 0015): статус смены сотрудника, а не укомплектованность. */
+export interface MineSummary {
+  shifts: number;
+  planned: number; // ждёт подтверждения — состояние по умолчанию
+  confirmed: number;
+  declined: number; // свой отказ, место ещё свободно
+  noShow: number;
+  done: number;
+}
+const EMPTY_MINE: MineSummary = { shifts: 0, planned: 0, confirmed: 0, declined: 0, noShow: 0, done: 0 };
 export type Tone = "ok" | "warn" | "bad" | "done" | "none";
 
 const WEEKDAYS_MON = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
@@ -28,30 +41,73 @@ export function monthGrid(month: DayKey): { start: DayKey; end: DayKey; days: Da
   return { start, end, days };
 }
 
+/** Команда (ADR 0017): красный — нужна замена или внимание, жёлтый — кто-то не подтвердил, зелёный — все подтвердили. */
 export function toneOf(s: DaySummary | undefined): Tone {
   if (!s || s.total === 0) return "none";
-  if (s.alert > 0) return "bad";
-  if (s.open > 0) return "warn";
-  if (s.done > 0 && s.staffed === 0) return "done";
-  return "ok";
+  if (s.alert > 0 || s.open > 0) return "bad";
+  if (s.unconfirmed > 0) return "warn";
+  if (s.staffed > 0) return "ok";
+  return s.done > 0 ? "done" : "none";
 }
 
-/** «12 нарядов, 24 места, 3 свободно, 1 требует внимания» — для подписи дня и читалок. */
+/** Свои смены: красный — отказ или неявка, жёлтый — ждёт подтверждения, зелёный — подтверждена, синий — отработана. */
+export function toneOfMine(s: MineSummary | undefined): Tone {
+  if (!s || s.shifts === 0) return "none";
+  if (s.declined > 0 || s.noShow > 0) return "bad";
+  if (s.planned > 0) return "warn";
+  if (s.confirmed > 0) return "ok";
+  return s.done > 0 ? "done" : "none";
+}
+
+/** «12 нарядов, 24 места, 3 нужна замена, 2 ждут подтверждения» — для подписи дня и читалок. */
 export function describeSummary(s: DaySummary | undefined): string {
   if (!s || s.total === 0) return "нарядов нет";
+  const need = s.open + s.alert;
   const parts = [`${s.duties} ${plural(s.duties, ["наряд", "наряда", "нарядов"])}`, `${s.total} ${plural(s.total, ["место", "места", "мест"])}`];
-  if (s.open) parts.push(`${s.open} свободно`);
-  if (s.alert) parts.push(`${s.alert} требует внимания`);
+  if (need) parts.push(`${need} нужна замена`);
+  if (s.unconfirmed) parts.push(`${s.unconfirmed} ${plural(s.unconfirmed, ["ждёт подтверждения", "ждут подтверждения", "ждут подтверждения"])}`);
+  if (!need && !s.unconfirmed && s.staffed) parts.push("все подтверждены");
   if (s.done) parts.push(`${s.done} отработано`);
-  if (!s.open && !s.alert && s.staffed) parts.push("все закрыты");
   return parts.join(", ");
 }
-function describe(key: DayKey, s: DaySummary | undefined): string {
-  const { m, d } = keyParts(key);
-  return `${d} ${MONTHS_GEN[m - 1]}: ${describeSummary(s)}`;
+
+/** «2 смены: 1 подтверждена, 1 отказ» — подпись дня и итог месяца в режиме своих смен. */
+export function describeMine(s: MineSummary | undefined): string {
+  if (!s || s.shifts === 0) return "смен нет";
+  const parts: string[] = [];
+  if (s.confirmed) parts.push(`${s.confirmed} ${plural(s.confirmed, ["подтверждена", "подтверждены", "подтверждены"])}`);
+  if (s.planned) parts.push(`${s.planned} ${plural(s.planned, ["ждёт подтверждения", "ждут подтверждения", "ждут подтверждения"])}`);
+  if (s.declined) parts.push(`${s.declined} ${plural(s.declined, ["отказ", "отказа", "отказов"])}`);
+  if (s.noShow) parts.push(`${s.noShow} ${plural(s.noShow, ["неявка", "неявки", "неявок"])}`);
+  if (s.done) parts.push(`${s.done} ${plural(s.done, ["отработана", "отработаны", "отработаны"])}`);
+  return `${s.shifts} ${plural(s.shifts, ["смена", "смены", "смен"])}: ${parts.join(", ")}`;
 }
 
-/** Месяц как тепловая карта укомплектованности: цвет + цифры, выбор дня, клавиши-стрелки. */
+function TeamFacts({ s, compact }: { s: DaySummary; compact: boolean }) {
+  const need = s.open + s.alert;
+  const calm = need === 0 && s.unconfirmed === 0;
+  return (
+    <span className="facts" aria-hidden="true">
+      {calm && <span className={`mark ${s.done > 0 && s.staffed === 0 ? "done" : "ok"}`}><Check /> {compact ? "" : `${s.duties}`}</span>}
+      {need > 0 && <span className="cnt bad">{need}{!compact && <span className="lbl"> замена</span>}</span>}
+      {s.unconfirmed > 0 && <span className="cnt warn">{s.unconfirmed}{!compact && <span className="lbl"> не подтв.</span>}</span>}
+      {!compact && !calm && <span className="cnt muted">{s.duties} {plural(s.duties, ["наряд", "наряда", "нарядов"])}</span>}
+    </span>
+  );
+}
+
+function MineFacts({ s }: { s: MineSummary }) {
+  return (
+    <span className="facts" aria-hidden="true">
+      {(s.declined > 0 || s.noShow > 0) && <span className="mark bad"><X /></span>}
+      {s.planned > 0 && <span className="mark warn"><Clock /></span>}
+      {s.confirmed > 0 && <span className="mark ok"><Check /></span>}
+      {s.done > 0 && <span className="mark done"><Check /></span>}
+    </span>
+  );
+}
+
+/** Месяц как тепловая карта: укомплектованность команды (`summaries`) или статус своих смен (`mine`, ADR 0015). */
 export function MonthCalendar({
   month,
   today,
@@ -59,6 +115,7 @@ export function MonthCalendar({
   selected,
   onSelect,
   summaries,
+  mine,
   compact = false,
   loading = false,
 }: {
@@ -67,7 +124,8 @@ export function MonthCalendar({
   onMonthChange: (m: DayKey) => void;
   selected: DayKey | null;
   onSelect: (d: DayKey) => void;
-  summaries: Map<DayKey, DaySummary>;
+  summaries?: Map<DayKey, DaySummary>;
+  mine?: Map<DayKey, MineSummary>;
   compact?: boolean;
   loading?: boolean;
 }) {
@@ -88,31 +146,51 @@ export function MonthCalendar({
     onSelect(next);
     window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(`[data-day="${next}"]`)?.focus());
   };
+  const inGrid = (key: DayKey) => monthOf(key) === monthKey(month);
   const monthTotals = useMemo(() => {
     const acc: DaySummary = { ...EMPTY };
     for (const k of grid.days) {
-      if (monthOf(k) !== monthKey(month)) continue;
-      const s = summaries.get(k);
+      const s = inGrid(k) ? summaries?.get(k) : undefined;
       if (!s) continue;
-      acc.duties += s.duties; acc.total += s.total; acc.staffed += s.staffed; acc.open += s.open; acc.alert += s.alert; acc.done += s.done;
+      acc.duties += s.duties; acc.total += s.total; acc.staffed += s.staffed; acc.confirmed += s.confirmed; acc.unconfirmed += s.unconfirmed; acc.open += s.open; acc.alert += s.alert; acc.done += s.done;
     }
     return acc;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [grid, month, summaries]);
+  const mineTotals = useMemo(() => {
+    const acc: MineSummary = { ...EMPTY_MINE };
+    for (const k of grid.days) {
+      const s = inGrid(k) ? mine?.get(k) : undefined;
+      if (!s) continue;
+      acc.shifts += s.shifts; acc.planned += s.planned; acc.confirmed += s.confirmed; acc.declined += s.declined; acc.noShow += s.noShow; acc.done += s.done;
+    }
+    return acc;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [grid, month, mine]);
+  const cellOf = (key: DayKey): { tone: Tone; text: string; facts: ReactNode } => {
+    if (mine) {
+      const s = mine.get(key);
+      return { tone: toneOfMine(s), text: describeMine(s), facts: s && s.shifts > 0 ? <MineFacts s={s} /> : null };
+    }
+    const s = summaries?.get(key);
+    return { tone: toneOf(s), text: describeSummary(s), facts: s && s.total > 0 ? <TeamFacts s={s} compact={compact} /> : null };
+  };
+  const title = mine
+    ? mineTotals.shifts > 0 && describeMine(mineTotals)
+    : monthTotals.total > 0 && (
+        `${monthTotals.duties} ${plural(monthTotals.duties, ["наряд", "наряда", "нарядов"])}` +
+        (monthTotals.open + monthTotals.alert ? ` · ${monthTotals.open + monthTotals.alert} нужна замена` : "") +
+        (monthTotals.unconfirmed ? ` · ${monthTotals.unconfirmed} ${plural(monthTotals.unconfirmed, ["ждёт подтверждения", "ждут подтверждения", "ждут подтверждения"])}` : "") +
+        (!(monthTotals.open + monthTotals.alert) && !monthTotals.unconfirmed && monthTotals.staffed ? " · все подтверждены" : "")
+      );
   const { y, m } = keyParts(month);
   return (
-    <section className={`cal${compact ? " compact" : ""}${loading ? " loading" : ""}`} aria-label="Календарь нарядов">
+    <section className={`cal${compact ? " compact" : ""}${loading ? " loading" : ""}`} aria-label={mine ? "Календарь смен" : "Календарь нарядов"}>
       <div className="cal-head">
         <button type="button" className="ghost icon" aria-label="Предыдущий месяц" onClick={() => shift(-1)}><ArrowLeft /></button>
         <div className="cal-title">
           <strong>{MONTHS[m - 1]} {y}</strong>
-          {monthTotals.total > 0 && (
-            <span className="meta">
-              {monthTotals.duties} {plural(monthTotals.duties, ["наряд", "наряда", "нарядов"])}
-              {monthTotals.open ? ` · ${monthTotals.open} свободно` : ""}
-              {monthTotals.alert ? ` · ${monthTotals.alert} требует внимания` : ""}
-              {!monthTotals.open && !monthTotals.alert ? " · все закрыты" : ""}
-            </span>
-          )}
+          {title && <span className="meta">{title}</span>}
         </div>
         <button type="button" className="ghost" onClick={() => { setDirection(compareKeys(month, today) < 0 ? "left" : "right"); onMonthChange(monthKey(today)); onSelect(today); }}>Сегодня</button>
         <button type="button" className="ghost icon" aria-label="Следующий месяц" onClick={() => shift(1)}><ChevronRight /></button>
@@ -120,12 +198,11 @@ export function MonthCalendar({
       <div className="cal-weekdays" aria-hidden="true">{WEEKDAYS_MON.map((w) => <span key={w}>{w}</span>)}</div>
       <div key={monthKey(month)} className={`cal-grid slide-${direction}`} role="grid" onKeyDown={onKey}>
         {grid.days.map((key, i) => {
-          const s = summaries.get(key);
-          const tone = toneOf(s);
-          const inMonth = monthOf(key) === monthKey(month);
+          const cell = cellOf(key);
+          const inMonth = inGrid(key);
           const isSelected = selected === key;
           const isToday = key === today;
-          const attention = s ? s.open + s.alert : 0;
+          const { m: mm, d } = keyParts(key);
           return (
             <button
               type="button"
@@ -133,27 +210,24 @@ export function MonthCalendar({
               data-day={key}
               role="gridcell"
               aria-selected={isSelected}
-              aria-label={`${describe(key, s)}, ${WEEKDAYS_FULL[keyWeekday(key)]}`}
+              aria-label={`${d} ${MONTHS_GEN[mm - 1]}: ${cell.text}, ${WEEKDAYS_FULL[keyWeekday(key)]}`}
               tabIndex={isSelected || (!selected && isToday) ? 0 : -1}
-              className={`cal-day tone-${tone}${inMonth ? "" : " out"}${isToday ? " today" : ""}${isSelected ? " selected" : ""}`}
+              className={`cal-day tone-${cell.tone}${inMonth ? "" : " out"}${isToday ? " today" : ""}${isSelected ? " selected" : ""}`}
               style={{ animationDelay: `${Math.min(i, 41) * 8}ms` }}
               onClick={() => { if (!inMonth) shift(compareKeys(key, month) < 0 ? -1 : 1); onSelect(key); }}
             >
-              <span className="n">{keyParts(key).d}</span>
-              {s && s.total > 0 && (
-                <span className="facts" aria-hidden="true">
-                  {attention === 0 && <span className={`mark ${s.done > 0 && s.staffed === 0 ? "done" : "ok"}`}><Check /> {compact ? "" : `${s.duties}`}</span>}
-                  {s.open > 0 && <span className="cnt warn">{s.open}{!compact && <span className="lbl"> своб.</span>}</span>}
-                  {s.alert > 0 && <span className="cnt bad">{s.alert}{!compact && <span className="lbl"> вним.</span>}</span>}
-                  {!compact && attention > 0 && <span className="cnt muted">{s.duties} {plural(s.duties, ["наряд", "наряда", "нарядов"])}</span>}
-                </span>
-              )}
+              <span className="n">{d}</span>
+              {cell.facts}
             </button>
           );
         })}
       </div>
       <div className="cal-legend" aria-hidden="true">
-        <span><i className="ok" /> все закрыты, число — наряды</span><span><i className="warn" /> свободно</span><span><i className="bad" /> внимание</span><span><i className="done" /> отработано</span>
+        {mine ? (
+          <><span><i className="warn" /> ждёт подтверждения</span><span><i className="ok" /> подтверждена</span><span><i className="bad" /> отказ</span><span><i className="done" /> отработана</span></>
+        ) : (
+          <><span><i className="ok" /> все подтверждены, число — наряды</span><span><i className="warn" /> не подтверждено</span><span><i className="bad" /> нужна замена</span><span><i className="done" /> отработано</span></>
+        )}
       </div>
     </section>
   );
@@ -170,9 +244,34 @@ export function summarize(seats: { duty: { duty_id: string; starts_at: string; t
     (s as DaySummary & { ids: Set<string> }).ids.add(seat.duty.duty_id);
     s.duties = (s as DaySummary & { ids: Set<string> }).ids.size;
     s.total += 1;
-    if (st === "planned" || st === "confirmed") s.staffed += 1;
+    if (st === "planned") { s.staffed += 1; s.unconfirmed += 1; }
+    else if (st === "confirmed") { s.staffed += 1; s.confirmed += 1; }
     else if (st === "open" || st === "searching") s.open += 1;
     else if (st === "escalated" || st === "no_show") s.alert += 1;
+    else if (st === "completed") s.done += 1;
+    map.set(key, s);
+  }
+  return map;
+}
+
+/** Свои смены по дням (ADR 0015): свой отказ — место без сотрудника с `absence`; чужие места напарников не считаются. */
+export function summarizeMine(
+  seats: { duty: { starts_at: string; timezone: string }; version: { status: string; employee_id: string | null }; absence: unknown | null }[],
+  dayOf: (iso: string, tz: string) => DayKey,
+  employeeId: string,
+): Map<DayKey, MineSummary> {
+  const map = new Map<DayKey, MineSummary>();
+  for (const seat of seats) {
+    const st = seat.version.status;
+    const declined = seat.absence !== null && seat.version.employee_id === null;
+    if (st === "cancelled" || (!declined && seat.version.employee_id !== employeeId)) continue;
+    const key = dayOf(seat.duty.starts_at, seat.duty.timezone);
+    const s = map.get(key) ?? { ...EMPTY_MINE };
+    s.shifts += 1;
+    if (declined) s.declined += 1;
+    else if (st === "planned") s.planned += 1;
+    else if (st === "confirmed") s.confirmed += 1;
+    else if (st === "no_show") s.noShow += 1;
     else if (st === "completed") s.done += 1;
     map.set(key, s);
   }

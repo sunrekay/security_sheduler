@@ -18,9 +18,9 @@ p { margin: 0 0 10px; }
 button, .btn { border: 0; background: var(--brand); color: var(--brand-ink); border-radius: 14px; padding: 12px 16px; font: inherit; font-weight: 700; cursor: pointer; transition: transform .08s ease, filter .15s ease, background .15s ease; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; }
 button:active, .btn:active { transform: scale(.97); }
 button:disabled { opacity: .5; cursor: default; transform: none; }
-button.secondary { background: var(--brand-soft); color: var(--brand); }
-button.ghost { background: transparent; color: var(--ink-2); }
-button.danger { background: var(--bad-soft); color: var(--bad); }
+button.secondary, .btn.secondary { background: var(--brand-soft); color: var(--brand); }
+button.ghost, .btn.ghost { background: transparent; color: var(--ink-2); }
+button.danger, .btn.danger { background: var(--bad-soft); color: var(--bad); }
 button.accent { background: var(--accent); color: var(--accent-ink); }
 button.block { width: 100%; }
 button.lg { min-height: 54px; font-size: 17px; border-radius: 16px; }
@@ -90,7 +90,8 @@ nav.tabbar .dot { position: absolute; top: 4px; right: calc(50% - 16px); min-wid
 .shift .sub svg { width: 16px; height: 16px; color: var(--muted); }
 .shift .hours { font-weight: 800; font-size: 18px; letter-spacing: -.02em; }
 .shift .hours small { font-weight: 600; color: var(--muted); font-size: 12px; margin-left: 4px; }
-.shift .actions { grid-column: 1 / -1; display: flex; gap: 8px; margin-top: 4px; }
+.shift .actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.shift .actions .declined-note { flex-basis: 100%; margin: 0; }  /* ADR 0015: причина отказа над кнопкой возврата */
 .shift .actions button { flex: 1; }
 
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--surface-2); color: var(--ink-2); white-space: nowrap; }
@@ -133,6 +134,7 @@ nav.tabbar .dot { position: absolute; top: 4px; right: calc(50% - 16px); min-wid
 .week button .dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--brand); }
 .week button .dots i.night { background: var(--night); }
 .week button .dots i.open { background: var(--warn); }
+.week button .dots i.declined { background: var(--bad); }
 .week button.today .d { color: var(--brand); }
 .week button.active { background: var(--ink); }
 .week button.active .d, .week button.active .w { color: var(--bg); }
@@ -192,6 +194,11 @@ nav.tabbar .dot { position: absolute; top: 4px; right: calc(50% - 16px); min-wid
 .fade-in { animation: fade .3s ease; }
 table { width: 100%; border-collapse: collapse; background: var(--surface); border-radius: 14px; overflow: hidden; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 14px; vertical-align: top; }
+th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.duty { margin-bottom: 18px; }
+.duty-head { margin: 0 0 8px; gap: 8px; }
+.duty-head strong { font-size: 15px; }
+.card.shift .person { font-weight: 700; color: var(--ink); }  /* ADR 0016: имя сотрудника на месте */
 .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: var(--brand-soft); color: var(--brand); }
 .badge.open, .badge.searching, .badge.escalated { background: var(--warn-soft); color: var(--warn); }
 .badge.confirmed, .badge.completed { background: var(--ok-soft); color: var(--ok); }
@@ -211,6 +218,8 @@ header.top .bell .dot { position: absolute; top: -4px; right: -4px; min-width: 1
 .segment { display: inline-flex; background: var(--surface-2); border-radius: 12px; padding: 3px; gap: 2px; }
 .segment button { background: transparent; color: var(--ink-2); min-height: 36px; padding: 6px 12px; border-radius: 10px; font-size: 14px; }
 .segment button.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+.segment.block { display: flex; width: 100%; }  /* три режима «Замен» на 320 px: равные доли, без горизонтальной прокрутки */
+.segment.block button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 6px 4px; white-space: nowrap; }
 .pill.replace { background: var(--accent); color: var(--accent-ink); }
 .sheet .context { display: flex; align-items: center; gap: 10px; margin: -4px 0 12px; color: var(--ink-2); font-size: 14px; }
 
@@ -237,6 +246,8 @@ header.top .bell .dot { position: absolute; top: -4px; right: -4px; min-width: 1
 .cal-day .facts { display: flex; flex-wrap: wrap; gap: 3px; margin-top: auto; align-items: center; }
 .cal-day .mark { display: inline-flex; align-items: center; gap: 2px; font-size: 12px; font-weight: 800; color: var(--ok); }
 .cal-day .mark.done { color: var(--brand); }
+.cal-day .mark.bad { color: var(--bad); }
+.cal-day .mark.warn { color: var(--warn); }
 .cal-day .mark svg { width: 14px; height: 14px; }
 .cal-day .cnt { display: inline-flex; align-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; font-weight: 800; line-height: 18px; }
 .cal-day .cnt.warn { background: var(--warn); color: #fff; }
@@ -266,3 +277,18 @@ header.top .bell .dot { position: absolute; top: -4px; right: -4px; min-width: 1
 .cal-legend span { display: inline-flex; align-items: center; gap: 5px; }
 @media (max-width: 600px) { .cal-day { min-height: 60px; padding: 5px; } .cal-day .cnt.muted, .cal-day .lbl { display: none; } .cal-day .cnt { padding: 0 5px; } .cal-day .facts { gap: 2px; } .cal { padding: 10px; } .cal-head .cal-title strong { font-size: 15px; } .cal-head .cal-title .meta { display: none; } }
 .view-toggle { margin-left: auto; }
+
+/* --- поиски карточками (ADR 0017) */
+.card.search .line { display: flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 14px; margin-top: 6px; }
+.card.search .line svg { width: 16px; height: 16px; flex: none; }
+.card.search .tags { margin-top: 8px; }
+.card.search .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.card.search .actions > * { flex: 1 1 auto; min-height: 44px; }
+.cand { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); align-items: flex-start; }
+.cand:last-child { border-bottom: 0; }
+.cand .rank { flex: none; width: 34px; height: 34px; border-radius: 10px; background: var(--brand-soft); color: var(--brand); font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+.cand .rank.muted { background: var(--surface-2); color: var(--muted); }
+.cand .person { font-weight: 700; margin-bottom: 4px; }
+.cand .row { gap: 6px; }
+button.clearance { min-height: 36px; padding: 6px 12px; font-size: 14px; border-radius: 10px; white-space: nowrap; }  /* допуск как переключатель в таблице сотрудников */
+button.clearance svg { width: 16px; height: 16px; }

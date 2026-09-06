@@ -144,7 +144,10 @@ class Credentials:
     password: str
 
 
-DEMO_GUARDS = 5  # четверо закрывают пост по кругу 2/2, пятый — свободный кандидат для доски
+DEMO_GUARD_NAMES = ("Иван Петров", "Сергей Смирнов", "Алексей Иванов", "Дмитрий Кузнецов", "Николай Попов")
+DEMO_GUARDS = len(
+    DEMO_GUARD_NAMES
+)  # четверо закрывают пост по кругу 2/2, пятый — свободный кандидат (ADR 0016: с именами)
 
 
 async def provision_organization(
@@ -183,7 +186,13 @@ async def seed_demo(  # один сценарий стенда: роли, объ
     password — общий пароль всех демо-логинов (стенд пересоздаётся, а пароль остаётся известным); без него — случайные.
     """
     organization_id, owner = await provision_organization(
-        container, slug=slug, name=name, timezone=timezone, owner_login="owner", owner_password=password
+        container,
+        slug=slug,
+        name=name,
+        timezone=timezone,
+        owner_login="owner",
+        owner_name="Олег Морозов",
+        owner_password=password,
     )
     assert owner is not None  # noqa: S101  # owner_login задан
     credentials = [owner]
@@ -217,10 +226,10 @@ async def seed_demo(  # один сценарий стенда: роли, объ
             credentials.append(Credentials(f"{slug}.{login}", issued))
             return employee
 
-        await hire("Администратор", e.EmployeeRole.ADMIN, "admin", schedulable=False)
-        commander = await hire("Командир Петров", e.EmployeeRole.COMMANDER, "commander", phone="+79000000001")
+        await hire("Анна Соколова", e.EmployeeRole.ADMIN, "admin", schedulable=False)
+        commander = await hire("Пётр Волков", e.EmployeeRole.COMMANDER, "commander", phone="+79000000001")
         guards = [
-            await hire(f"Охранник {i + 1}", e.EmployeeRole.GUARD, f"guard{i + 1}", phone=f"+7900100000{i}")
+            await hire(DEMO_GUARD_NAMES[i], e.EmployeeRole.GUARD, f"guard{i + 1}", phone=f"+7900100000{i}")
             for i in range(DEMO_GUARDS)
         ]
         site = await staffing.create_site(uow, actor, name=name, address="ул. Примерная, 1", timezone=None)

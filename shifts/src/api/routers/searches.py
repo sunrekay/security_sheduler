@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from uuid import UUID
 
 from fastapi import APIRouter, Query
@@ -24,19 +25,25 @@ async def list_searches(
 ) -> list[SearchOut]:
     async with uow_factory() as uow:
         return [
-            SearchOut.model_validate(s)
-            for s in await container.outreach.list_searches(uow, actor, state=state, limit=limit)
+            SearchOut.model_validate(asdict(v))
+            for v in await container.outreach.list_searches(uow, actor, state=state, limit=limit)
         ]
 
 
 @router.get("/{search_id}", response_model=SearchDetailOut)
 async def get_search(search_id: UUID, actor: CurrentActor, uow_factory: Uow, container: Container) -> SearchDetailOut:
     async with uow_factory() as uow:
-        search, candidates, offers = await container.outreach.get_search(uow, actor, search_id)
-        return SearchDetailOut(
-            search=SearchOut.model_validate(search),
-            candidates=[CandidateOut.model_validate(c) for c in candidates],
-            offers=[OfferOut.model_validate(o) for o in offers],
+        detail = await container.outreach.get_search(uow, actor, search_id)
+        return SearchDetailOut(  # ADR 0016: имена рядом с идентификаторами
+            search=SearchOut.model_validate(asdict(detail.search)),
+            candidates=[
+                CandidateOut.model_validate(c).model_copy(update={"employee_name": detail.names.get(c.employee_id)})
+                for c in detail.candidates
+            ],
+            offers=[
+                OfferOut.model_validate(o).model_copy(update={"employee_name": detail.names.get(o.employee_id)})
+                for o in detail.offers
+            ],
         )
 
 

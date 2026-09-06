@@ -237,6 +237,7 @@ async def test_router_handlers_direct(world: World):
     assert listed_searches
     got = await searches.get_search(listed_searches[0].search_id, commander, factory(commander), container)
     assert got.search.search_id == listed_searches[0].search_id
+    assert all(c.employee_name for c in got.candidates) and all(o.employee_name for o in got.offers)  # ADR 0016
     cancelled = await duties.cancel_duty(another.duty_id, admin, factory(admin), container)
     assert cancelled.status is e.DutyStatus.CANCELLED
 

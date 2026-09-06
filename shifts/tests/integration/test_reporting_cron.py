@@ -30,6 +30,8 @@ async def test_reports_content(world: World):
         )
         totals = {row["date"]: row for row in staffing}
         assert totals[days_ahead(2).isoformat()]["replaced"] == 1 and totals[days_ahead(1).isoformat()]["staffed"] == 1
+        assert totals[days_ahead(1).isoformat()]["resource_name"] == world.resource.name  # ADR 0016
+        assert totals[days_ahead(1).isoformat()]["site_name"] == world.site.name
         by_team = await world.container.reporting.staffing(
             uow, commander, start=days_ahead(0), end=days_ahead(3), team_id=world.team.id, site_id=world.site.id
         )
@@ -37,6 +39,7 @@ async def test_reports_content(world: World):
         absences = await world.container.reporting.absences(uow, owner, start=days_ahead(-1), end=days_ahead(3))
         assert (
             absences[0]["employee_id"] == str(world.guards[1].id)
+            and absences[0]["employee_name"] == world.guards[1].full_name
             and absences[0]["over_12h"] == 1
             and absences[0]["reasons"] == {"sick": 1}
         )
@@ -53,6 +56,7 @@ async def test_reports_content(world: World):
         assert (
             by_employee[str(world.guards[0].id)]["extra_shifts"] == 1
             and by_employee[str(world.guards[0].id)]["paid_minutes"] == 1320
+            and by_employee[str(world.guards[0].id)]["employee_name"] == world.guards[0].full_name
         )
         xlsx = world.container.reporting.hours_xlsx(hours)
         assert xlsx[:2] == b"PK"

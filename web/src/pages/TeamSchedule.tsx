@@ -5,7 +5,7 @@ import { api, type ApiError, type Employee, type Me, type Seat } from "../lib/ap
 import { useCabinet, useOrgTz } from "../lib/cabinet";
 import { addDaysKey, dayKey, monthKey, todayKey, type DayKey } from "../lib/tz";
 import { useToast } from "../lib/toast";
-import { keyTitle } from "../lib/format";
+import { keyTitle, plural, span } from "../lib/format";
 import { ErrorText } from "../lib/ui";
 import { ShiftCard } from "../components/ShiftCard";
 import { MonthCalendar, describeSummary, monthGrid, summarize } from "../components/MonthCalendar";
@@ -13,8 +13,11 @@ import { ConfirmSheet } from "../components/ConfirmSheet";
 import { DeclineSheet } from "../components/DeclineSheet";
 import { EmptyState, Skeleton } from "../components/EmptyState";
 import { BottomSheet } from "../lib/sheet";
+import type { Subordinate } from "./Subordinates";
 
 type Pending = { kind: "no_show"; seat: Seat } | { kind: "cancel"; seat: Seat } | { kind: "absence"; seat: Seat } | { kind: "assign"; seat: Seat } | null;
+/** Кого можно назначить: администратору — всех сотрудников, командиру — состав своих команд (ADR 0016). */
+interface Person { employee_id: string; full_name: string; is_schedulable: boolean; status: string }
 
 export default function TeamSchedule({ me }: { me: Me }) {
   const { seatLink } = useCabinet();
@@ -27,10 +30,11 @@ export default function TeamSchedule({ me }: { me: Me }) {
   const grid = useMemo(() => monthGrid(month), [month]);
   const range = { from: grid.start, to: addDaysKey(grid.end, 1) };
   const seats = useQuery({ queryKey: ["duties", range], queryFn: () => api.get<Seat[]>(`/duties?from=${range.from}&to=${range.to}`) });
+  const manages = me.role === "admin" || me.role === "owner";
   const staff = useQuery({
-    queryKey: ["employees-all"],
-    queryFn: () => api.get<{ items: Employee[] }>("/employees?limit=200"),
-    enabled: me.role === "admin" || me.role === "owner",
+    queryKey: ["assignable", me.role],
+    queryFn: async (): Promise<Person[]> =>
+      manages ? (await api.get<{ items: Employee[] }>("/employees?limit=200")).items : api.get<Subordinate[]>("/me/subordinates"),
   });
   const [pending, setPending] = useState<Pending>(null);
   const refresh = () => {
@@ -65,8 +69,12 @@ export default function TeamSchedule({ me }: { me: Me }) {
     () => (seats.data ?? []).filter((s) => selected !== null && dayKey(s.duty.starts_at, s.duty.timezone) === selected).sort((a, b) => a.duty.starts_at.localeCompare(b.duty.starts_at) || a.position - b.position),
     [seats.data, selected],
   );
+  const duties = useMemo(() => { // наряд — заголовок, под ним места с людьми (ADR 0016)
+    const map = new Map<string, Seat[]>();
+    for (const s of dayItems) map.set(s.duty.duty_id, [...(map.get(s.duty.duty_id) ?? []), s]);
+    return [...map.values()];
+  }, [dayItems]);
   const now = Date.now();
-  const name = (id: string | null) => (id ? staff.data?.items.find((s) => s.employee_id === id)?.full_name ?? `сотрудник ${id.slice(0, 8)}` : null);
   return (
     <>
       <h1>Наряды</h1>
@@ -77,32 +85,44 @@ export default function TeamSchedule({ me }: { me: Me }) {
       )}
       {seats.isLoading && <Skeleton count={2} />}
       {seats.data && selected && dayItems.length === 0 && <EmptyState title="Нарядов нет" text="Наряды создаёт график; выберите другой день." />}
-      {dayItems.map((seat) => {
-        const st = seat.version.status;
-        const occupied = st === "planned" || st === "confirmed";
-        const started = new Date(seat.duty.starts_at).getTime() <= now;
-        const vacant = st === "open" || st === "searching" || st === "escalated";
+      {duties.map((group) => {
+        const duty = group[0].duty;
         return (
-          <ShiftCard key={seat.seat_id} seat={seat}>
-            <div className="grid" style={{ gridColumn: "1 / -1", gap: 6 }}>
-              <div className="meta">{name(seat.version.employee_id) ?? "место свободно"}</div>
-              <div className="row">
-                {occupied && !started && <button className="secondary" onClick={() => setPending({ kind: "absence", seat })}>Невыход</button>}
-                {occupied && started && (
-                  <>
-                    <button onClick={() => attendance.mutate({ seat, result: "completed", replacement: false })} disabled={attendance.isPending}>Вышел</button>
-                    <button className="danger" onClick={() => setPending({ kind: "no_show", seat })}>Не вышел</button>
-                  </>
-                )}
-                {vacant && <button onClick={() => setPending({ kind: "assign", seat })}>Назначить</button>}
-                {st === "open" && <button className="secondary" onClick={() => startSearch.mutate(seat)} disabled={startSearch.isPending}>Искать замену</button>}
-                {(me.role === "admin" || me.role === "owner") && seat.duty.status === "planned" && (
-                  <button className="ghost" onClick={() => setPending({ kind: "cancel", seat })}>Отменить наряд</button>
-                )}
-                <Link to={seatLink(seat.seat_id)} className="btn ghost" style={{ padding: "8px 10px" }}>История</Link>
-              </div>
+          <section key={duty.duty_id} className="duty">
+            <div className="between duty-head">
+              <strong>{duty.site_name} · {duty.resource_name}</strong>
+              <span className="meta">{span(duty.starts_at, duty.ends_at, duty.timezone)} · {group.length} {plural(group.length, ["место", "места", "мест"])}</span>
             </div>
-          </ShiftCard>
+            {group.map((seat) => {
+              const st = seat.version.status;
+              const occupied = st === "planned" || st === "confirmed";
+              const started = new Date(seat.duty.starts_at).getTime() <= now;
+              const vacant = st === "open" || st === "searching" || st === "escalated";
+              const person = seat.version.employee_id ? seat.version.employee_name ?? "сотрудник" : null;
+              return (
+                <ShiftCard key={seat.seat_id} seat={seat}>
+                  <div className="grid" style={{ gridColumn: "1 / -1", gap: 6 }}>
+                    {person ? <div className="person">{person}</div> : <div className="meta">место свободно</div>}
+                    <div className="row">
+                      {occupied && !started && <button className="secondary" onClick={() => setPending({ kind: "absence", seat })}>Невыход</button>}
+                      {occupied && started && (
+                        <>
+                          <button onClick={() => attendance.mutate({ seat, result: "completed", replacement: false })} disabled={attendance.isPending}>Вышел</button>
+                          <button className="danger" onClick={() => setPending({ kind: "no_show", seat })}>Не вышел</button>
+                        </>
+                      )}
+                      {vacant && <button onClick={() => setPending({ kind: "assign", seat })}>Назначить</button>}
+                      {st === "open" && <button className="secondary" onClick={() => startSearch.mutate(seat)} disabled={startSearch.isPending}>Искать замену</button>}
+                      {manages && seat.duty.status === "planned" && (
+                        <button className="ghost" onClick={() => setPending({ kind: "cancel", seat })}>Отменить наряд</button>
+                      )}
+                      <Link to={seatLink(seat.seat_id)} className="btn ghost" style={{ padding: "8px 10px" }}>История</Link>
+                    </div>
+                  </div>
+                </ShiftCard>
+              );
+            })}
+          </section>
         );
       })}
 
@@ -134,7 +154,7 @@ export default function TeamSchedule({ me }: { me: Me }) {
       />
       <AssignSheet
         open={pending?.kind === "assign"}
-        staff={staff.data?.items}
+        staff={staff.data}
         busy={assign.isPending}
         onClose={() => setPending(null)}
         onSubmit={(employeeId, comment) => pending?.kind === "assign" && assign.mutate({ seat: pending.seat, employeeId, comment })}
@@ -143,7 +163,7 @@ export default function TeamSchedule({ me }: { me: Me }) {
   );
 }
 
-function AssignSheet({ open, staff, busy, onClose, onSubmit }: { open: boolean; staff?: Employee[]; busy?: boolean; onClose: () => void; onSubmit: (employeeId: string, comment: string) => void }) {
+function AssignSheet({ open, staff, busy, onClose, onSubmit }: { open: boolean; staff?: Person[]; busy?: boolean; onClose: () => void; onSubmit: (employeeId: string, comment: string) => void }) {
   const [employeeId, setEmployeeId] = useState("");
   const [comment, setComment] = useState("");
   const [query, setQuery] = useState("");
@@ -161,7 +181,7 @@ function AssignSheet({ open, staff, busy, onClose, onSubmit }: { open: boolean; 
           </div>
         </>
       ) : (
-        <label>Идентификатор сотрудника<input value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} /></label>
+        <p className="meta">Загружаем список сотрудников…</p>
       )}
       <label style={{ marginTop: 8 }}>Комментарий, если есть предупреждения правил<input value={comment} onChange={(e) => setComment(e.target.value)} /></label>
       <button className="lg block" style={{ marginTop: 12 }} disabled={!employeeId || busy} onClick={() => onSubmit(employeeId, comment)}>Назначить</button>

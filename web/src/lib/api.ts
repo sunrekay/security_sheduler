@@ -86,6 +86,8 @@ export interface Version {
   effective_from: string | null;
   created_at: string;
   actor_employee_id: string | null;
+  employee_name: string | null; // ADR 0016: имя рядом с идентификатором, null — скрыт или отсутствует
+  actor_name: string | null;
 }
 
 export interface Seat {
@@ -109,6 +111,7 @@ export interface Seat {
   };
   version: Version;
   replacement: boolean;
+  absence: { reason_code: string; comment: string | null; reported_at: string } | null; // только в GET /seats/mine: отказ вызывающего, пока место свободно (ADR 0015)
   history?: Version[];
 }
 
@@ -122,6 +125,15 @@ export interface Search {
   cutoff_at: string;
   closed_at: string | null;
   close_reason: string | null;
+  // ADR 0017: сводка места; null в ответе остановки поиска
+  site_name: string | null;
+  resource_name: string | null;
+  window_code: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  timezone: string | null;
+  replaced_employee_name: string | null;
+  candidates_total: number;
 }
 
 export interface Employee {

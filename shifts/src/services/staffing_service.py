@@ -534,10 +534,17 @@ class StaffingService:
     async def list_my_seats(
         self, uow: ShiftsUnitOfWork, actor: Actor, *, start: datetime, end: datetime
     ) -> list[SeatView]:
+        """Свои места плюс места, от которых сотрудник отказался и которые ещё свободны (ADR 0015)."""
         pairs = await uow.seats.seats_with_duties(
             actor.organization_id, start=start, end=end, employee_id=actor.employee_id
         )
-        return await seat_views(uow, pairs, viewer_employee_id=actor.employee_id)
+        declined = await uow.absences.vacant_seats_of(actor.organization_id, actor.employee_id, start=start, end=end)
+        merged = sorted(
+            [*pairs, *((seat, duty) for seat, duty, _ in declined)],
+            key=lambda pair: (pair[1].starts_at, pair[0].position),
+        )
+        absences = {seat.id: absence for seat, _, absence in declined}
+        return await seat_views(uow, merged, viewer_employee_id=actor.employee_id, absences=absences)
 
     async def list_employee_seats(
         self, uow: ShiftsUnitOfWork, actor: Actor, employee_id: UUID, *, start: datetime, end: datetime

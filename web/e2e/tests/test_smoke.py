@@ -29,14 +29,16 @@ def test_foreign_cabinet_redirects_to_own(logged_in: Page, base_url: str) -> Non
     expect(logged_in).to_have_url(re.compile(re.escape(own)))
 
 
-def test_feed_and_board_render_without_errors(logged_in: Page, base_url: str) -> None:
+def test_feed_and_replacements_render_without_errors(logged_in: Page, base_url: str) -> None:
     errors: list[str] = []
     logged_in.on("pageerror", lambda exc: errors.append(str(exc)))
     logged_in.get_by_role("link", name="События").click()
     expect(logged_in.get_by_role("heading", level=1)).to_have_text("События")
-    if logged_in.get_by_role("link", name="Доска").count():
-        logged_in.get_by_role("link", name="Доска").click()
-        expect(logged_in.get_by_role("heading", level=1)).to_have_text(re.compile("Доска"))
+    if logged_in.get_by_role("link", name="Замены").count():  # только у сотрудника в графике (ADR 0014)
+        logged_in.get_by_role("link", name="Замены").click()
+        expect(logged_in.get_by_role("heading", level=1)).to_have_text("Замены")
+        logged_in.get_by_role("tab", name=re.compile("^Все")).click()
+        expect(logged_in.get_by_role("tab", name=re.compile("^Все"))).to_have_attribute("aria-selected", "true")
     assert errors == []
 
 

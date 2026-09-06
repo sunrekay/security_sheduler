@@ -56,26 +56,29 @@ export const policy = { adjacent_mode: "block", rest_mode: "warn", min_rest_hour
 export const duties: Seat[] = [...mine, ...open];
 export const searches: Search[] = open.filter((s) => s.replacement).map((s, i) => ({
   search_id: `srch-${i}`, seat_id: s.seat_id, state: "active", stage: "board", urgent: i === 0, opened_at: new Date(Date.now() - 3600000 * (i + 1)).toISOString(), cutoff_at: new Date(new Date(s.duty.starts_at).getTime() - 3 * 3600000).toISOString(), closed_at: null, close_reason: null,
+  site_name: s.duty.site_name, resource_name: s.duty.resource_name, window_code: s.duty.window_code, starts_at: s.duty.starts_at, ends_at: s.duty.ends_at, timezone: s.duty.timezone,
+  replaced_employee_name: i === 1 ? "Сергей Смирнов" : "Алексей Кузнецов", candidates_total: 3,
 }));
+const nameOf = (id: string) => employees.find((e) => e.employee_id === id)?.full_name ?? null;
 export const searchDetail = (id: string) => ({
   search: searches.find((s) => s.search_id === id) ?? searches[0],
   candidates: [
-    { employee_id: ids(11), rank: 1, in_team: true, excluded_by: [], warnings: [], extra_shifts_in_period: 0, rest_before_minutes: 1440 },
-    { employee_id: guard.employee_id, rank: 2, in_team: true, excluded_by: [], warnings: ["R_REST"], extra_shifts_in_period: 1, rest_before_minutes: 600 },
-    { employee_id: ids(12), rank: null, in_team: true, excluded_by: ["F_STATUS"], warnings: [], extra_shifts_in_period: 0, rest_before_minutes: null },
+    { employee_id: ids(11), employee_name: nameOf(ids(11)), rank: 1, in_team: true, excluded_by: [], warnings: [], extra_shifts_in_period: 0, rest_before_minutes: 1440 },
+    { employee_id: guard.employee_id, employee_name: nameOf(guard.employee_id), rank: 2, in_team: true, excluded_by: [], warnings: ["R_REST"], extra_shifts_in_period: 1, rest_before_minutes: 600 },
+    { employee_id: ids(12), employee_name: nameOf(ids(12)), rank: null, in_team: true, excluded_by: ["F_STATUS"], warnings: [], extra_shifts_in_period: 0, rest_before_minutes: null },
   ],
   offers: [],
 });
 export const reports = {
   staffing: [
-    { date: "2026-09-06", resource_id: "r1", total: 2, staffed: 2, open: 0, completed: 0, no_show: 0, replaced: 0 },
-    { date: "2026-09-07", resource_id: "r1", total: 2, staffed: 1, open: 1, completed: 0, no_show: 0, replaced: 1 },
-    { date: "2026-09-08", resource_id: "r2", total: 2, staffed: 2, open: 0, completed: 0, no_show: 0, replaced: 0 },
+    { date: "2026-09-06", resource_id: "r1", site_name: "ТЦ «Заря»", resource_name: "Пост 1, главный вход", total: 2, staffed: 2, open: 0, completed: 0, no_show: 0, replaced: 0 },
+    { date: "2026-09-07", resource_id: "r1", site_name: "ТЦ «Заря»", resource_name: "Пост 1, главный вход", total: 2, staffed: 1, open: 1, completed: 0, no_show: 0, replaced: 1 },
+    { date: "2026-09-08", resource_id: "r2", site_name: "Склад «Север»", resource_name: "Пост 2, КПП", total: 2, staffed: 2, open: 0, completed: 0, no_show: 0, replaced: 0 },
   ],
-  absences: [{ employee_id: ids(12), absences: 2, under_2h: 0, "2h_12h": 1, over_12h: 1, reasons: { sick: 2 }, no_show: 0 }],
+  absences: [{ employee_id: ids(12), employee_name: nameOf(ids(12)), absences: 2, under_2h: 0, "2h_12h": 1, over_12h: 1, reasons: { sick: 2 }, no_show: 0 }],
   searches: { total: 7, filled: 5, escalated: 1, cancelled: 1, active: 2, median_fill_seconds: 5400, p90_fill_seconds: 14400, urgent_median_fill_seconds: 2700, calls: 0, cost_kopecks: 0 },
   hours: [
-    { employee_id: guard.employee_id, shifts: 8, paid_minutes: 5280, night_minutes: 1920, norm_minutes: 10560, extra_shifts: 1 },
-    { employee_id: ids(11), shifts: 7, paid_minutes: 4620, night_minutes: 1440, norm_minutes: 10560, extra_shifts: 0 },
+    { employee_id: guard.employee_id, employee_name: nameOf(guard.employee_id), shifts: 8, paid_minutes: 5280, night_minutes: 1920, norm_minutes: 10560, extra_shifts: 1, delta_minutes: -5280 },
+    { employee_id: ids(11), employee_name: nameOf(ids(11)), shifts: 7, paid_minutes: 4620, night_minutes: 1440, norm_minutes: 10560, extra_shifts: 0, delta_minutes: -5940 },
   ],
 };

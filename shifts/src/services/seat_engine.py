@@ -232,7 +232,8 @@ class SeatEngine:
             raise SeatStateConflictError(
                 "наряд отменён или завершён", details={"current_status": seat.current_status.value}
             )
-        evaluation = await self.evaluate(uow, employee, seat, duty, automatic=automatic)
+        own_return = source in (e.VersionSource.BOOKING, e.VersionSource.MANUAL)  # ADR 0015: возврат сам или командиром
+        evaluation = await self.evaluate(uow, employee, seat, duty, automatic=automatic, own_return=own_return)
         if evaluation.excluded_by:
             raise NotEligibleError("сотрудник не проходит фильтры", details={"filters": list(evaluation.excluded_by)})
         if evaluation.blocked_by:
@@ -321,8 +322,16 @@ class SeatEngine:
             )
 
     async def evaluate(
-        self, uow: ShiftsUnitOfWork, employee: m.Employee, seat: m.Seat, duty: m.Duty, *, automatic: bool
+        self,
+        uow: ShiftsUnitOfWork,
+        employee: m.Employee,
+        seat: m.Seat,
+        duty: m.Duty,
+        *,
+        automatic: bool,
+        own_return: bool = False,
     ) -> Evaluation:
+        """own_return: возврат на своё место после отказа (ADR 0015) — фильтр бывшего сотрудника не действует."""
         resource = await uow.resources.get_by_id(duty.resource_id)
         organization = await uow.organizations.get_by_id(seat.organization_id)
         assert resource is not None and organization is not None  # noqa: S101  # FK
@@ -347,7 +356,9 @@ class SeatEngine:
             status=employee.status,
             is_schedulable=employee.is_schedulable,
             has_clearance=clearance is not None,
-            is_previous_occupant=previous_occupant == employee.id and seat.current_status in OPEN_STATUSES,
+            is_previous_occupant=previous_occupant == employee.id
+            and seat.current_status in OPEN_STATUSES
+            and not own_return,
             reachable=is_reachable(recipient, self._notifications.enabled),
             neighbors=tuple(Window(s, en) for _, s, en in windows),
             period_paid_minutes=workload.period_paid_minutes if workload else 0,

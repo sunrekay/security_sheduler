@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
@@ -39,6 +40,15 @@ class VersionView:
     effective_from: datetime | None
     created_at: datetime
     actor_employee_id: UUID | None
+    employee_name: str | None = None  # ADR 0016: имя рядом с идентификатором; None — сотрудник скрыт или его нет
+    actor_name: str | None = None
+
+
+@dataclass(frozen=True)
+class AbsenceView:
+    reason_code: e.ReasonCode
+    comment: str | None
+    reported_at: datetime
 
 
 @dataclass(frozen=True)
@@ -49,9 +59,86 @@ class SeatView:
     version: VersionView
     warnings: list[str] = field(default_factory=list)
     replacement: bool = False  # место уже кем-то занималось: внеплановая смена (отказ, невыход), не дыра графика
+    absence: AbsenceView | None = None  # ADR 0015: свой отказ, пока место свободно; только в «своих местах»
 
 
-def version_view(version: m.SeatVersion, *, hide_employee: bool = False) -> VersionView:
+@dataclass(frozen=True)
+class SearchView:
+    """Поиск со сводкой места: командир видит, что за смена и кого заменяют, без запроса на строку (ADR 0017)."""
+
+    search_id: UUID
+    seat_id: UUID
+    state: e.SearchState
+    stage: e.SearchStage
+    urgent: bool
+    opened_at: datetime
+    cutoff_at: datetime
+    closed_at: datetime | None
+    close_reason: e.CloseReason | None
+    site_name: str
+    resource_name: str
+    window_code: str
+    starts_at: datetime
+    ends_at: datetime
+    timezone: str
+    replaced_employee_name: str | None  # последний сотрудник места; None — пост не был закрыт графиком
+    candidates_total: int
+
+
+@dataclass(frozen=True)
+class SearchDetailView:
+    search: SearchView
+    candidates: list[m.SearchCandidate]
+    offers: list[m.Offer]
+    names: dict[UUID, str]  # ADR 0016: имена кандидатов и адресатов предложений
+
+
+async def search_views(uow: ShiftsUnitOfWork, searches: list[m.Search]) -> list[SearchView]:
+    """Сводка места, имя заменяемого и число кандидатов — пачками, без N+1."""
+    seat_ids = {s.seat_id for s in searches}
+    pairs = await uow.seats.with_duties_by_ids(seat_ids)
+    duties = await duty_views(uow, [duty for _, duty in pairs.values()])
+    last = await uow.versions.last_employee_of(seat_ids)
+    names = await uow.employees.names_of(set(last.values()))
+    replaced = {seat_id: names.get(employee_id) for seat_id, employee_id in last.items()}
+    counts = await uow.candidates.count_by_search({s.id for s in searches})
+    out: list[SearchView] = []
+    for s in searches:
+        duty = duties[pairs[s.seat_id][1].id]  # FK: место и наряд есть всегда
+        out.append(
+            SearchView(
+                search_id=s.id,
+                seat_id=s.seat_id,
+                state=s.state,
+                stage=s.stage,
+                urgent=s.urgent,
+                opened_at=s.opened_at,
+                cutoff_at=s.cutoff_at,
+                closed_at=s.closed_at,
+                close_reason=s.close_reason,
+                site_name=duty.site_name,
+                resource_name=duty.resource_name,
+                window_code=duty.window_code,
+                starts_at=duty.starts_at,
+                ends_at=duty.ends_at,
+                timezone=duty.timezone,
+                replaced_employee_name=replaced.get(s.seat_id),
+                candidates_total=counts.get(s.id, 0),
+            )
+        )
+    return out
+
+
+def _ids(versions: list[m.SeatVersion]) -> set[UUID]:
+    return {v.employee_id for v in versions if v.employee_id} | {
+        v.actor_employee_id for v in versions if v.actor_employee_id
+    }
+
+
+def version_view(
+    version: m.SeatVersion, *, hide_employee: bool = False, names: Mapping[UUID, str] | None = None
+) -> VersionView:
+    lookup = names or {}
     return VersionView(
         version_no=version.version_no,
         status=version.status,
@@ -63,7 +150,17 @@ def version_view(version: m.SeatVersion, *, hide_employee: bool = False) -> Vers
         effective_from=version.effective_from,
         created_at=version.created_at,
         actor_employee_id=None if hide_employee else version.actor_employee_id,
+        employee_name=None if hide_employee or version.employee_id is None else lookup.get(version.employee_id),
+        actor_name=None
+        if hide_employee or version.actor_employee_id is None
+        else lookup.get(version.actor_employee_id),
     )
+
+
+async def version_views(uow: ShiftsUnitOfWork, versions: list[m.SeatVersion]) -> list[VersionView]:
+    """История места с именами одной выборкой (ADR 0016); скрытие для охранника решает сервис до вызова."""
+    names = await uow.employees.names_of(_ids(versions))
+    return [version_view(v, names=names) for v in versions]
 
 
 async def duty_views(uow: ShiftsUnitOfWork, duties: list[m.Duty]) -> dict[UUID, DutyView]:
@@ -98,24 +195,32 @@ async def seat_views(
     viewer_employee_id: UUID | None = None,
     hide_others: bool = False,
     warnings: dict[UUID, list[str]] | None = None,
+    absences: dict[UUID, m.Absence] | None = None,
 ) -> list[SeatView]:
-    """hide_others: guard видит сотрудников только своих мест и мест того же наряда."""
+    """hide_others: guard видит сотрудников только своих мест и мест того же наряда; absences — отказы зрителя."""
     duties = await duty_views(uow, [duty for _, duty in pairs])
     own_duties = {duty.id for seat, duty in pairs if seat.current_employee_id == viewer_employee_id}
     replaced = await uow.versions.seats_with_prior_employee({seat.id for seat, _ in pairs})
-    out: list[SeatView] = []
-    for seat, duty in pairs:
+    versions: dict[UUID, m.SeatVersion] = {}
+    for seat, _ in pairs:
         version = await uow.versions.get_by_id(seat.current_version_id)
         assert version is not None  # noqa: S101  # инвариант I2: current_version_id всегда существует
+        versions[seat.id] = version
+    names = await uow.employees.names_of(_ids(list(versions.values())))
+    out: list[SeatView] = []
+    for seat, duty in pairs:
+        version = versions[seat.id]
         hide = hide_others and seat.current_employee_id != viewer_employee_id and duty.id not in own_duties
+        absence = (absences or {}).get(seat.id)
         out.append(
             SeatView(
                 seat_id=seat.id,
                 duty=duties[duty.id],
                 position=seat.position,
-                version=version_view(version, hide_employee=hide),
+                version=version_view(version, hide_employee=hide, names=names),
                 warnings=list((warnings or {}).get(seat.id, [])),
                 replacement=seat.id in replaced and seat.current_employee_id is None,
+                absence=AbsenceView(absence.reason_code, absence.comment, absence.reported_at) if absence else None,
             )
         )
     return out

@@ -44,6 +44,9 @@ async def test_absence_opens_search_board_and_booking(world: World):
             world.organization.id, FROZEN_NOW - timedelta(days=1), FROZEN_NOW + timedelta(days=1)
         )
         assert absences[0].reported_via is e.ReportedVia.COMMANDER and absences[0].lead_minutes > 0
+    async with world.uow() as uow:  # ADR 0017: в списке поисков видно, кого заменяем
+        listed = await world.container.outreach.list_searches(uow, commander, state=e.SearchState.ACTIVE, limit=10)
+        assert listed[0].replaced_employee_name == world.guards[0].full_name and listed[0].site_name == world.site.name
     await drain(world)
     async with world.uow() as uow:
         candidates = await uow.candidates.for_search(search.id)
@@ -314,9 +317,15 @@ async def test_search_start_stop_and_listing(world: World):
             await world.container.outreach.start_search(uow, commander, seat.id)
     async with world.uow() as uow:
         listed = await world.container.outreach.list_searches(uow, commander, state=e.SearchState.ACTIVE, limit=10)
-        assert [s.id for s in listed] == [search.id]
-        detail, _candidates, offers = await world.container.outreach.get_search(uow, commander, search.id)
-        assert detail.id == search.id and offers == []
+        assert [s.search_id for s in listed] == [search.id]
+        summary = listed[0]  # ADR 0017: сводка места без запроса на строку
+        assert summary.site_name == world.site.name and summary.resource_name == world.resource.name
+        assert (
+            summary.replaced_employee_name is None and summary.candidates_total == 0
+        )  # пост без сотрудника; кандидатов подберёт воркер
+        detail = await world.container.outreach.get_search(uow, commander, search.id)
+        assert detail.search.search_id == search.id and detail.offers == []
+        assert all(detail.names[c.employee_id] for c in detail.candidates)  # ADR 0016: имена кандидатов
         stopped = await world.container.outreach.stop_search(uow, commander, search.id)
         assert stopped.state is e.SearchState.CANCELLED and stopped.close_reason is e.CloseReason.STOPPED
         assert (await uow.seats.get_by_id(seat.id)).current_status is e.SeatStatus.OPEN

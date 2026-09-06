@@ -23,7 +23,7 @@ from src.schemas.seats import (
     SeatOut,
     VersionOut,
 )
-from src.services.views import version_view
+from src.services.views import version_views
 
 router = APIRouter(prefix="/seats", tags=["seats"])
 
@@ -55,7 +55,7 @@ async def get_seat(seat_id: UUID, actor: CurrentActor, uow_factory: Uow, contain
     async with uow_factory() as uow:
         view, history = await container.staffing.get_seat(uow, actor, seat_id)
         data = asdict(view)
-        data["history"] = [asdict(version_view(v)) for v in history]
+        data["history"] = [asdict(v) for v in await version_views(uow, history)]
         return SeatDetailOut.model_validate(data)
 
 
@@ -63,7 +63,7 @@ async def get_seat(seat_id: UUID, actor: CurrentActor, uow_factory: Uow, contain
 async def versions(seat_id: UUID, actor: CurrentActor, uow_factory: Uow, container: Container) -> list[VersionOut]:
     async with uow_factory() as uow:
         _, history = await container.staffing.get_seat(uow, actor, seat_id)
-        return [VersionOut.model_validate(asdict(version_view(v))) for v in history]
+        return [VersionOut.model_validate(asdict(v)) for v in await version_views(uow, history)]
 
 
 @router.post("/{seat_id}/confirm", response_model=SeatOut)

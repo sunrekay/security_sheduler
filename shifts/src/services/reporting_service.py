@@ -73,6 +73,8 @@ class ReportingService:
         pairs = await uow.seats.seats_with_duties(
             actor.organization_id, start=rng.start, end=rng.end, resource_ids=resource_ids
         )
+        resources = {r.id: r for r in await uow.resources.list_by_org(actor.organization_id)}
+        sites = {s.id: s for s in await uow.sites.list_by_org(actor.organization_id)}
         rows: dict[tuple[date, UUID], dict[str, Any]] = {}
         for seat, duty in pairs:
             key = (duty.starts_at.astimezone(tz).date(), duty.resource_id)
@@ -81,6 +83,8 @@ class ReportingService:
                 {
                     "date": key[0].isoformat(),
                     "resource_id": str(duty.resource_id),
+                    "site_name": sites[resources[duty.resource_id].site_id].name,  # ADR 0016: имена рядом с id
+                    "resource_name": resources[duty.resource_id].name,
                     "total": 0,
                     "staffed": 0,
                     "open": 0,
@@ -158,6 +162,9 @@ class ReportingService:
                 },
             )
             row["no_show"] += 1
+        names = await uow.employees.names_of(set(rows))
+        for employee_id, row in rows.items():
+            row["employee_name"] = names.get(employee_id)
         return sorted(rows.values(), key=lambda r: (-r["absences"], r["employee_id"]))
 
     async def searches(self, uow: ShiftsUnitOfWork, actor: Actor, *, start: date, end: date) -> dict[str, Any]:
@@ -236,7 +243,9 @@ class ReportingService:
             row["night_minutes"] += night_minutes(starts, duty.ends_at, site_tz)
             if version.source in (e.VersionSource.BOOKING, e.VersionSource.OUTREACH, e.VersionSource.MANUAL):
                 row["extra_shifts"] += 1
-        for row in rows.values():
+        names = await uow.employees.names_of(set(rows))
+        for employee_id, row in rows.items():
+            row["employee_name"] = names.get(employee_id)
             row["delta_minutes"] = row["paid_minutes"] - row["norm_minutes"]
         return sorted(rows.values(), key=lambda r: r["employee_id"])
 
@@ -258,7 +267,7 @@ class ReportingService:
         for row in rows:
             sheet.append(
                 [
-                    row["employee_id"],
+                    row.get("employee_name") or row["employee_id"],
                     row["paid_minutes"],
                     row["night_minutes"],
                     row["extra_shifts"],

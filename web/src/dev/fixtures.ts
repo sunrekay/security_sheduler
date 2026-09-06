@@ -24,16 +24,17 @@ export const me: Me = {
 };
 
 let seq = 0;
-function seat(dayOffset: number, code: "D" | "N", status: SeatStatus, opts: { site?: string; post?: string; warnings?: string[]; employee?: string | null; replacement?: boolean } = {}): Seat {
+function seat(dayOffset: number, code: "D" | "N", status: SeatStatus, opts: { site?: string; post?: string; warnings?: string[]; employee?: string | null; replacement?: boolean; absence?: Seat["absence"] } = {}): Seat {
   const start = at(dayOffset, code === "D" ? 8 : 20);
   const end = new Date(start.getTime() + 12 * 3600000);
   seq += 1;
   const id = `aaaaaaaa-0000-4000-8000-${String(seq).padStart(12, "0")}`;
-  return {
+  const built: Seat = {
     seat_id: id,
     position: 1,
     warnings: opts.warnings ?? [],
     replacement: opts.replacement ?? false,
+    absence: opts.absence ?? null,
     duty: {
       duty_id: `d-${id}`,
       site_id: "s1",
@@ -60,12 +61,16 @@ function seat(dayOffset: number, code: "D" | "N", status: SeatStatus, opts: { si
       effective_from: null,
       created_at: at(-3, 10).toISOString(),
       actor_employee_id: null,
+      employee_name: null,
+      actor_name: null,
     },
     history: [
-      { version_no: 1, status: "planned", employee_id: ME_ID, source: "template", reason_code: null, comment: null, rule_warnings: [], effective_from: null, created_at: at(-3, 10).toISOString(), actor_employee_id: null },
-      { version_no: 2, status: "confirmed", employee_id: ME_ID, source: "confirmation", reason_code: null, comment: null, rule_warnings: [], effective_from: null, created_at: at(-1, 9).toISOString(), actor_employee_id: ME_ID },
+      { version_no: 1, status: "planned", employee_id: ME_ID, source: "template", reason_code: null, comment: null, rule_warnings: [], effective_from: null, created_at: at(-3, 10).toISOString(), actor_employee_id: null, employee_name: me.full_name, actor_name: null },
+      { version_no: 2, status: "confirmed", employee_id: ME_ID, source: "confirmation", reason_code: null, comment: null, rule_warnings: [], effective_from: null, created_at: at(-1, 9).toISOString(), actor_employee_id: ME_ID, employee_name: me.full_name, actor_name: me.full_name },
     ],
   };
+  built.version.employee_name = built.version.employee_id === ME_ID ? me.full_name : built.version.employee_id ? "Сергей Смирнов" : null;
+  return built;
 }
 
 const hourNow = (now.getUTCHours() + MSK_OFFSET_HOURS) % 24;
@@ -74,6 +79,7 @@ export const mine: Seat[] = [
   ...(liveShift ? [liveShift] : []),
   seat(1, "N", "planned"),
   seat(2, "D", "confirmed"),
+  seat(3, "D", "searching", { replacement: true, absence: { reason_code: "sick", comment: "температура", reported_at: at(-1, 8).toISOString() } }), // свой отказ: место ещё свободно (ADR 0015)
   seat(5, "N", "planned"),
   seat(6, "D", "planned"),
   seat(-2, "D", "completed"),

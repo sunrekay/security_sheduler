@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from src.constants import COMMENT_MAX_LENGTH
 from src.db import enums as e
@@ -41,6 +41,14 @@ class VersionOut(ApiModel):
     effective_from: datetime | None
     created_at: datetime
     actor_employee_id: UUID | None
+    employee_name: str | None = None  # ADR 0016: имя рядом с идентификатором; null — скрыт или отсутствует
+    actor_name: str | None = None
+
+
+class AbsenceOut(ApiModel):
+    reason_code: e.ReasonCode
+    comment: str | None
+    reported_at: datetime
 
 
 class SeatOut(ApiModel):
@@ -50,6 +58,7 @@ class SeatOut(ApiModel):
     version: VersionOut
     warnings: list[str] = Field(default_factory=list)
     replacement: bool = False
+    absence: AbsenceOut | None = None  # ADR 0015: только в GET /seats/mine — свой отказ, пока место свободно
 
 
 class SeatDetailOut(SeatOut):
@@ -57,7 +66,7 @@ class SeatDetailOut(SeatOut):
 
 
 class SearchOut(ApiModel):
-    search_id: UUID = Field(validation_alias="id")
+    search_id: UUID = Field(validation_alias=AliasChoices("search_id", "id"))
     seat_id: UUID
     state: e.SearchState
     stage: e.SearchStage
@@ -66,6 +75,15 @@ class SearchOut(ApiModel):
     cutoff_at: datetime
     closed_at: datetime | None
     close_reason: e.CloseReason | None
+    # ADR 0017: сводка места; None в ответе stop_search, где отдаётся сама запись поиска
+    site_name: str | None = None
+    resource_name: str | None = None
+    window_code: str | None = None
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    timezone: str | None = None
+    replaced_employee_name: str | None = None
+    candidates_total: int = 0
 
 
 class CandidateOut(ApiModel):
@@ -80,6 +98,7 @@ class CandidateOut(ApiModel):
     rest_after_minutes: int | None
     has_messenger: bool
     has_voice: bool
+    employee_name: str | None = None  # ADR 0016
 
 
 class OfferOut(ApiModel):
@@ -90,6 +109,7 @@ class OfferOut(ApiModel):
     sent_at: datetime | None
     answered_at: datetime | None
     answer: e.OfferAnswer | None
+    employee_name: str | None = None  # ADR 0016
 
 
 class SearchDetailOut(BaseModel):

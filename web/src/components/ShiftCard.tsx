@@ -12,6 +12,7 @@ export function StatusPill({ status }: { status: Seat["version"]["status"] }) {
 /** Карточка смены: дата и время — в зоне объекта (duty.timezone), не браузера. */
 export function ShiftCard({ seat, children, onClick, showStatus = true }: { seat: Seat; children?: ReactNode; onClick?: () => void; showStatus?: boolean }) {
   const tz = seat.duty.timezone;
+  const declined = seat.absence !== null && seat.version.employee_id === null; // ADR 0015: свой отказ, место ещё свободно
   const key = dayKey(seat.duty.starts_at, tz);
   const { m, d } = keyParts(key);
   const night = nightMinutes(seat.duty.starts_at, seat.duty.ends_at, tz);
@@ -28,8 +29,8 @@ export function ShiftCard({ seat, children, onClick, showStatus = true }: { seat
       <div>
         <div className="title">
           <span>{seat.duty.site_name}</span>
-          {showStatus && <StatusPill status={seat.version.status} />}
-          {seat.replacement && seat.version.employee_id === null && <span className="pill replace">замена</span>}
+          {showStatus && (declined ? <span className="pill bad">Отказ</span> : <StatusPill status={seat.version.status} />)}
+          {seat.replacement && seat.version.employee_id === null && !declined && <span className="pill replace">замена</span>}
           {urgent && seat.version.employee_id === null && <span className="pill accent">срочно</span>}
         </div>
         <div className="sub">

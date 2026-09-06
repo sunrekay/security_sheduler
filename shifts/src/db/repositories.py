@@ -73,6 +73,13 @@ class EmployeeRepository(BaseRepository[m.Employee, dto.CreateEmployeeDTO, dto.U
     async def by_idp_subject(self, subject: str) -> m.Employee | None:
         return await self.find_one(idp_subject=subject)
 
+    async def names_of(self, ids: set[UUID]) -> dict[UUID, str]:
+        """Имена по идентификаторам одной выборкой — для мест, кандидатов и сводок (ADR 0016)."""
+        if not ids:
+            return {}
+        stmt = select(m.Employee.id, m.Employee.full_name).where(m.Employee.id.in_(ids))
+        return {row[0]: row[1] for row in (await self._session.execute(stmt)).all()}
+
     async def lock(self, employee_id: UUID) -> m.Employee | None:
         stmt = select(m.Employee).where(m.Employee.id == employee_id).with_for_update()
         return (await self._session.execute(stmt)).scalars().first()
@@ -277,6 +284,11 @@ class SeatRepository(BaseRepository[m.Seat, dto.CreateSeatDTO, dto.UpdateSeatDTO
         stmt = select(m.Seat).where(m.Seat.duty_id == duty_id).order_by(m.Seat.position)
         return list((await self._session.execute(stmt)).scalars().all())
 
+    async def with_duties_by_ids(self, seat_ids: set[UUID]) -> dict[UUID, tuple[m.Seat, m.Duty]]:
+        """Места с нарядами по идентификаторам одной выборкой — для сводки поисков (ADR 0017)."""
+        stmt = select(m.Seat, m.Duty).join(m.Duty, m.Duty.id == m.Seat.duty_id).where(m.Seat.id.in_(seat_ids))
+        return {row[0].id: (row[0], row[1]) for row in (await self._session.execute(stmt)).all()}
+
     async def with_duty(self, seat_id: UUID) -> tuple[m.Seat, m.Duty] | None:
         stmt = select(m.Seat, m.Duty).join(m.Duty, m.Duty.id == m.Seat.duty_id).where(m.Seat.id == seat_id)
         row = (await self._session.execute(stmt)).first()
@@ -382,6 +394,16 @@ class SeatVersionRepository(BaseRepository[m.SeatVersion, dto.CreateSeatVersionD
         )
         return set((await self._session.execute(stmt)).scalars().all())
 
+    async def last_employee_of(self, seat_ids: set[UUID]) -> dict[UUID, UUID]:
+        """Последний сотрудник каждого места по версиям: кого заменяет открытое место (ADR 0017)."""
+        stmt = (
+            select(m.SeatVersion.seat_id, m.SeatVersion.employee_id)
+            .where(m.SeatVersion.seat_id.in_(seat_ids), m.SeatVersion.employee_id.is_not(None))
+            .order_by(m.SeatVersion.seat_id, m.SeatVersion.version_no.desc())
+            .distinct(m.SeatVersion.seat_id)
+        )
+        return {row[0]: row[1] for row in (await self._session.execute(stmt)).all()}
+
     async def paid_minutes_for(self, employee_id: UUID, start: datetime, end: datetime) -> tuple[int, int]:
         """(оплачиваемые минуты, число выходов сверх графика) по текущим версиям мест сотрудника в окне."""
         stmt = (
@@ -423,6 +445,38 @@ class AbsenceRepository(BaseRepository[m.Absence, dto.CreateAbsenceDTO, dto.NoUp
         )
         return list((await self._session.execute(stmt)).scalars().all())
 
+    async def vacant_seats_of(
+        self, organization_id: UUID, employee_id: UUID, *, start: datetime, end: datetime
+    ) -> list[tuple[m.Seat, m.Duty, m.Absence]]:
+        """Места, от которых сотрудник отказался (или отмечен невыход) и которые всё ещё свободны (ADR 0015).
+
+        На место — запись невыхода последней версии; место, занятое другим сотрудником, в выборку не попадает.
+        """
+        stmt = (
+            select(m.Seat, m.Duty, m.Absence)
+            .select_from(m.Absence)
+            .join(m.Seat, m.Seat.id == m.Absence.seat_id)
+            .join(m.Duty, m.Duty.id == m.Seat.duty_id)
+            .join(m.SeatVersion, m.SeatVersion.id == m.Absence.seat_version_id)
+            .where(
+                m.Absence.organization_id == organization_id,
+                m.Absence.employee_id == employee_id,
+                m.Seat.current_employee_id.is_(None),
+                m.Seat.current_status.in_(OPEN_STATUSES),
+                m.Duty.starts_at >= start,
+                m.Duty.starts_at < end,
+            )
+            .order_by(m.Duty.starts_at, m.Seat.position, m.SeatVersion.version_no.desc())
+        )
+        out: list[tuple[m.Seat, m.Duty, m.Absence]] = []
+        seen: set[UUID] = set()
+        for seat, duty, absence in (await self._session.execute(stmt)).all():
+            if seat.id in seen:
+                continue
+            seen.add(seat.id)
+            out.append((seat, duty, absence))
+        return out
+
 
 class SearchRepository(BaseRepository[m.Search, dto.CreateSearchDTO, dto.UpdateSearchDTO]):
     model = m.Search
@@ -452,6 +506,15 @@ class SearchCandidateRepository(BaseRepository[m.SearchCandidate, dto.CreateSear
     async def for_search(self, search_id: UUID) -> list[m.SearchCandidate]:
         stmt = select(m.SearchCandidate).where(m.SearchCandidate.search_id == search_id)
         return list((await self._session.execute(stmt.order_by(m.SearchCandidate.rank.nulls_last()))).scalars().all())
+
+    async def count_by_search(self, search_ids: set[UUID]) -> dict[UUID, int]:
+        """Число кандидатов по поискам одной выборкой (ADR 0017)."""
+        stmt = (
+            select(m.SearchCandidate.search_id, func.count())
+            .where(m.SearchCandidate.search_id.in_(search_ids))
+            .group_by(m.SearchCandidate.search_id)
+        )
+        return {row[0]: int(row[1]) for row in (await self._session.execute(stmt)).all()}
 
 
 class OfferRepository(BaseRepository[m.Offer, dto.CreateOfferDTO, dto.UpdateOfferDTO]):

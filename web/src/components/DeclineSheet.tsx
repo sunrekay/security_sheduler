@@ -9,7 +9,7 @@ export function DeclineSheet({ open, busy, onClose, onSubmit }: { open: boolean;
   const [comment, setComment] = useState("");
   return (
     <BottomSheet open={open} title="Не смогу выйти" onClose={onClose}>
-      <p className="meta">Командир узнает сразу, место уйдёт на доску, и замену начнём искать без вас.</p>
+      <p className="meta">Командир узнает сразу, место увидят коллеги в «Заменах», и замену начнём искать без вас. Передумаете — вернуться можно, пока место свободно.</p>
       <div className="reasons">
         {REASONS.map((r) => (
           <button key={r} type="button" className={r === reason ? "active" : ""} onClick={() => setReason(r)}>
