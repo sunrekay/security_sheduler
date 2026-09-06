@@ -9,7 +9,9 @@
 ## Что это
 
 React + Vite, PWA: устанавливается на экран телефона, работает в браузере Android и iOS, без
-нативных сборок. Один origin через edge-nginx. Вход — OIDC Authorization Code + PKCE, клиент
+нативных сборок. Один origin через edge-nginx. Service worker отдаёт `index.html` только на маршруты приложения;
+навигации на `/auth/`, `/api/`, `/webhooks/` и `/health` он не перехватывает (`navigateFallbackDenylist` в
+`vite.config.ts`), иначе редирект на форму входа Keycloak получал бы страницу приложения и вход зацикливался. Вход — OIDC Authorization Code + PKCE, клиент
 Keycloak `web` ([keycloak/README.md](../keycloak/README.md)); токен обновляется через сессию
 Keycloak, роли и область приходят из `GET /me`. Keycloak при входе не спрашивает ничего сверх логина и пароля: смена пароля и
 анкета отключены на уровне realm.

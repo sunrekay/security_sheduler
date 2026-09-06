@@ -8,6 +8,9 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
+      // Service worker отвечает index.html только на маршруты приложения. Навигации на Keycloak (/auth/...),
+      // API и вебхуки идут в сеть: иначе редирект на форму входа перехватывается и приложение зацикливается на «Переходим ко входу».
+      workbox: { navigateFallbackDenylist: [/^\/auth\//, /^\/api\//, /^\/webhooks\//, /^\/health$/] },
       manifest: {
         name: "Смены",
         short_name: "Смены",

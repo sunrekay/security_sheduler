@@ -7,8 +7,8 @@ x-app-env: &app-env
   PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
   POSTGRES_DSN: ${POSTGRES_DSN}
   REDIS_URL: ${REDIS_URL}
-  KEYCLOAK_BASE_URL: ${KEYCLOAK_BASE_URL:-http://keycloak:8080}
-  KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+  KEYCLOAK_BASE_URL: http://keycloak:8080/auth  # внутренний адрес фиксирован топологией (KC_HTTP_RELATIVE_PATH), в .env не выносится
+  KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180/auth}
   KEYCLOAK_REALM: ${KEYCLOAK_REALM:-shifts}
   KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE:-shifts-api}
   KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID:-shifts-admin}

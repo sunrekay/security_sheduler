@@ -46,7 +46,7 @@
 
 | Имя | Тип | Default | Обязательна | Смысл | При неверном значении |
 |---|---|---|---|---|---|
-| `KEYCLOAK_BASE_URL` | URL | — | да | внутренний адрес Keycloak с его relative path: `http://keycloak:8080/auth` | `ConfigError` |
+| `KEYCLOAK_BASE_URL` | URL | — | да | внутренний адрес Keycloak с его relative path; в compose зафиксирован как `http://keycloak:8080/auth` и из `.env` не берётся (relative path задан `KC_HTTP_RELATIVE_PATH`) | `ConfigError` |
 | `KEYCLOAK_PUBLIC_URL` | URL | = `KEYCLOAK_BASE_URL` | нет | публичный адрес Keycloak, из него собирается ожидаемый `iss` токена: за edge — `${PUBLIC_ORIGIN}/auth` (TLS-оверлей выставляет сам), локально — `http://localhost:8180/auth` | `ConfigError` |
 | `KEYCLOAK_REALM` | str | `shifts` | нет | realm | `ConfigError` при пустом |
 | `KEYCLOAK_AUDIENCE` | str | `shifts-api` | нет | ожидаемый `aud` | `ConfigError` при пустом |

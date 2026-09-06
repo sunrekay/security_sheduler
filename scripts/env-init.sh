@@ -7,6 +7,8 @@ cd "$ROOT"
 DOMAIN="${1:?домен, например scheduler.example.ru}"
 EMAIL="${2:?почта для сертификата Let’s Encrypt}"
 DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN%%/*}"
+[[ "$EMAIL" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] \
+  || { echo "EMAIL должен быть настоящим адресом латиницей, например admin@surendoy.ru (сейчас: '$EMAIL')" >&2; exit 1; }
 [ -f .env ] || cp .env.example .env
 
 set_var() {  # set_var KEY VALUE — заменить строку KEY=... или добавить в конец; в значениях нет '|' и '&'

@@ -16,7 +16,8 @@ ORIGIN="${PUBLIC_ORIGIN:-}"
 DOMAIN="${ORIGIN#https://}"
 [ "$DOMAIN" != "localhost" ] || fail "PUBLIC_ORIGIN=https://localhost — это локальный режим; на сервере укажите домен"
 if grep -qE "change-me" .env; then fail "в .env остались значения change-me — задайте настоящие пароли и секреты"; fi
-[ -n "${LETSENCRYPT_EMAIL:-}" ] || fail "LETSENCRYPT_EMAIL не задан в .env (нужен для выпуска сертификата)"
+[[ "${LETSENCRYPT_EMAIL:-}" =~ ^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$ ]] \
+  || fail "LETSENCRYPT_EMAIL должен быть настоящим адресом латиницей (сейчас: '${LETSENCRYPT_EMAIL:-}'): make env-init DOMAIN=... EMAIL=..."
 
 step "Внутренний PKI для mTLS edge → shifts-api"
 ./scripts/gen-dev-pki.sh >/dev/null
