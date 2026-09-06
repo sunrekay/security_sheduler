@@ -1,0 +1,9 @@
+# Расписание — docs/shifts/README.md, раздел «Задания cron». Формат /etc/cron.d.
+SHELL=/bin/sh
+5 * * * *    root  /app/deploy/cron/run-cron.sh generate_duties
+*/15 * * * * root  /app/deploy/cron/run-cron.sh search_horizon_check
+20 * * * *   root  /app/deploy/cron/run-cron.sh auto_complete_attendance
+30 3 * * *   root  /app/deploy/cron/run-cron.sh recalc_workloads
+0 4 * * *    root  /app/deploy/cron/run-cron.sh daily_digest
+45 3 * * *   root  /app/deploy/cron/run-cron.sh outbox_cleanup
+*/5 * * * *  root  /app/deploy/cron/run-cron.sh sync_organization_members

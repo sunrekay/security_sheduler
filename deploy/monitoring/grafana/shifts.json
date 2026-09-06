@@ -1,0 +1,17 @@
+{
+  "title": "shifts", "uid": "shifts", "schemaVersion": 39, "time": {"from": "now-6h", "to": "now"},
+  "panels": [
+    {"type": "timeseries", "title": "RPS by status", "gridPos": {"x":0,"y":0,"w":12,"h":8},
+     "targets": [{"expr": "sum by (status_class) (rate(shifts_http_requests_total[1m]))"}]},
+    {"type": "timeseries", "title": "p95 latency by route", "gridPos": {"x":12,"y":0,"w":12,"h":8},
+     "targets": [{"expr": "histogram_quantile(0.95, sum by (le, route) (rate(shifts_http_request_duration_seconds_bucket[5m])))"}]},
+    {"type": "stat", "title": "Outbox pending", "gridPos": {"x":0,"y":8,"w":6,"h":6}, "targets": [{"expr": "shifts_outbox_pending"}]},
+    {"type": "stat", "title": "Outbox oldest age, s", "gridPos": {"x":6,"y":8,"w":6,"h":6}, "targets": [{"expr": "shifts_outbox_oldest_age_seconds"}]},
+    {"type": "timeseries", "title": "Seat transitions", "gridPos": {"x":12,"y":8,"w":12,"h":6},
+     "targets": [{"expr": "sum by (to) (rate(shifts_seat_transitions_total[5m]))"}]},
+    {"type": "timeseries", "title": "Searches closed", "gridPos": {"x":0,"y":14,"w":12,"h":6},
+     "targets": [{"expr": "sum by (close_reason) (rate(shifts_searches_closed_total[15m]))"}]},
+    {"type": "timeseries", "title": "Event loop lag p99", "gridPos": {"x":12,"y":14,"w":12,"h":6},
+     "targets": [{"expr": "histogram_quantile(0.99, sum by (le) (rate(sched_event_loop_lag_seconds_bucket[5m])))"}]}
+  ]
+}

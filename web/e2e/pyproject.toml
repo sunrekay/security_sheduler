@@ -1,0 +1,14 @@
+[project]
+name = "shifts-web-e2e"
+version = "0.1.0"
+description = "e2e-тесты веб-клиента против живого стека (Keycloak + shifts-api + web)"
+requires-python = ">=3.12"
+dependencies = [
+    "pytest==9.1.1",
+    "pytest-playwright==0.7.2",
+    "playwright==1.58.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --browser chromium"

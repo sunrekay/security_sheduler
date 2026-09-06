@@ -1,0 +1,182 @@
+# Весь стек локально. TLS выключен; включается оверлеем docker-compose-local.tls.yaml.
+x-lib-mount: &lib-mount ./sched_services/sched_services:/data/sched_services/sched_services:ro
+x-app-env: &app-env
+  SCHED_ENV: ${SCHED_ENV:-dev}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  LOG_FORMAT: ${LOG_FORMAT:-json}
+  PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+  POSTGRES_DSN: ${POSTGRES_DSN}
+  REDIS_URL: ${REDIS_URL}
+  KEYCLOAK_BASE_URL: ${KEYCLOAK_BASE_URL:-http://keycloak:8080}
+  KEYCLOAK_PUBLIC_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+  KEYCLOAK_REALM: ${KEYCLOAK_REALM:-shifts}
+  KEYCLOAK_AUDIENCE: ${KEYCLOAK_AUDIENCE:-shifts-api}
+  KEYCLOAK_ADMIN_CLIENT_ID: ${KEYCLOAK_ADMIN_CLIENT_ID:-shifts-admin}
+  KEYCLOAK_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+  KEYCLOAK_PROVISIONING_CLIENT_ID: ${KEYCLOAK_PROVISIONING_CLIENT_ID:-shifts-provisioning}
+  KEYCLOAK_PROVISIONING_CLIENT_SECRET: ${KEYCLOAK_PROVISIONING_CLIENT_SECRET:-}
+  CHANNELS_ENABLED: ${CHANNELS_ENABLED:-inapp,email}
+  SMTP_HOST: ${SMTP_HOST:-mailpit}
+  SMTP_PORT: ${SMTP_PORT:-1025}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-shifts@example.local}
+  SMTP_STARTTLS: ${SMTP_STARTTLS:-false}
+  VOICE_PROVIDER: ${VOICE_PROVIDER:-fake}
+  PYTHONPATH: /data/sched_services
+x-app-deps: &app-deps
+  postgres: { condition: service_healthy }
+  redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:16.6
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD}
+      POSTGRES_DB: postgres
+      APP_PASSWORD: ${POSTGRES_APP_PASSWORD}
+    command: ["postgres", "-c", "shared_preload_libraries=", "-c", "max_connections=200"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    ports: ["5432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD}"]
+    volumes: [redisdata:/data]
+    ports: ["6379:6379"]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a $$REDIS_PASSWORD ping | grep PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD}
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.1
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD}
+      KC_HOSTNAME: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_FEATURES: organization
+      KC_HEALTH_ENABLED: "true"
+      SHIFTS_ADMIN_CLIENT_SECRET: ${KEYCLOAK_ADMIN_CLIENT_SECRET}
+      SHIFTS_PROVISIONING_CLIENT_SECRET: ${KEYCLOAK_PROVISIONING_CLIENT_SECRET:-}
+    volumes:
+      - kcdata:/opt/keycloak/data  # dev-file H2: пользователи переживают пересоздание контейнера
+      - ./deploy/keycloak/realm-shifts.json:/opt/keycloak/data/import/realm-shifts.json:ro
+      - ./deploy/keycloak/themes:/opt/keycloak/themes:ro  # тема входа «shifts» (deploy/keycloak/themes)
+    ports: ["8180:8080"]
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && echo -e 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\n\r\n' >&3 && head -1 <&3 | grep -q 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  mailpit:
+    image: axllent/mailpit:v1.21
+    ports: ["8025:8025", "1025:1025"]
+
+  shifts-migrate:
+    build: { context: ./shifts, dockerfile: deploy/Dockerfile }
+    environment: *app-env
+    volumes: [*lib-mount]
+    depends_on: *app-deps
+    command: ["alembic", "upgrade", "head"]
+
+  shifts-api:
+    build: { context: ./shifts, dockerfile: deploy/Dockerfile }
+    environment:
+      <<: *app-env
+      SHIFTS_ROLE: api
+    volumes: [*lib-mount]
+    depends_on: *app-deps
+    ports: ["8000:8000"]
+    command: ["python", "main.py"]
+
+  shifts-worker:
+    build: { context: ./shifts, dockerfile: deploy/Dockerfile }
+    environment:
+      <<: *app-env
+      SHIFTS_ROLE: worker
+    volumes: [*lib-mount]
+    depends_on: *app-deps
+    command: ["python", "-m", "src.worker.main"]
+
+  shifts-cron:
+    build: { context: ./shifts, dockerfile: deploy/Dockerfile }
+    environment:
+      <<: *app-env
+      SHIFTS_ROLE: cron
+    volumes: [*lib-mount]
+    depends_on: *app-deps
+    entrypoint: ["/app/deploy/cron/entrypoint.sh"]
+
+  web:
+    build:
+      context: ./web
+      args:  # Vite вшивает VITE_* на этапе сборки, рантайм-переменных у статики нет
+        VITE_KEYCLOAK_URL: ${KEYCLOAK_PUBLIC_URL:-http://localhost:8180}
+        VITE_KEYCLOAK_REALM: ${KEYCLOAK_REALM:-shifts}
+        VITE_KEYCLOAK_CLIENT_ID: web
+    ports: ["8080:80"]
+    depends_on: [shifts-api]
+
+  shifts_tests:
+    profiles: ["test"]
+    build: { context: ./shifts, dockerfile: deploy/Dockerfile, target: test }
+    environment:
+      <<: *app-env
+      POSTGRES_DSN: postgresql+asyncpg://shifts_app:${POSTGRES_APP_PASSWORD}@postgres:5432/shifts
+      TEST_DATABASE_TEMPLATE: postgresql+asyncpg://shifts_app:${POSTGRES_APP_PASSWORD}@postgres:5432/{db}
+      MYPYPATH: /data/sched_services  # mypy_path в pyproject указывает на ../sched_services хоста; в контейнере библиотека здесь
+    volumes:
+      - ./shifts:/app
+      - *lib-mount
+    depends_on: *app-deps
+    command: ["pytest", "-p", "no:cacheprovider", "-n", "auto"]
+
+  sched_services_tests:
+    profiles: ["test"]
+    build: { context: ./sched_services, dockerfile: Dockerfile }
+    environment:
+      POSTGRES_DSN: postgresql+asyncpg://shifts_app:${POSTGRES_APP_PASSWORD}@postgres:5432/shifts
+      TEST_DATABASE_TEMPLATE: postgresql+asyncpg://shifts_app:${POSTGRES_APP_PASSWORD}@postgres:5432/{db}
+      REDIS_URL: ${REDIS_URL}
+    volumes:
+      - ./sched_services:/app
+    depends_on: *app-deps
+    command: ["pytest", "-p", "no:cacheprovider", "-n", "auto"]
+
+  prometheus:
+    profiles: ["tools"]
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/monitoring/alerts:/etc/prometheus/alerts:ro
+    ports: ["9090:9090"]
+
+  grafana:
+    profiles: ["tools"]
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./deploy/monitoring/grafana:/var/lib/grafana/dashboards:ro
+      - ./deploy/monitoring/grafana-provisioning:/etc/grafana/provisioning:ro
+    ports: ["3000:3000"]
+
+volumes:
+  pgdata:
+  redisdata:
+  kcdata:

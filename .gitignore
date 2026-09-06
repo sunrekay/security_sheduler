@@ -1,0 +1,46 @@
+# Секреты и локальное окружение — только шаблон .env.blank в репозитории
+.env
+.env.*
+!.env.blank
+web/.env
+web/.env.*
+!web/.env.example
+
+# Dev-PKI (scripts/gen-dev-pki.sh) — ключи не коммитим
+deploy/tls/
+
+# Python (uv, pytest, mypy, ruff, coverage); uv.lock — коммитим
+**/.venv/
+**/__pycache__/
+**/*.py[cod]
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage
+**/.coverage.*
+**/coverage.xml
+**/htmlcov/
+**/*.egg-info/
+**/build/
+**/dist/
+!web/deploy/
+
+# Web (Vite, PWA, Playwright)
+web/node_modules/
+web/dev-dist/
+web/e2e/test-results/
+web/e2e/playwright-report/
+web/e2e/.venv/
+
+# Данные контейнеров и сгенерированные артефакты
+**/*.log
+design-system/
+
+# IDE и ОС
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Claude Code: локальные настройки и конфиг превью — целиком вне репозитория
+.claude/

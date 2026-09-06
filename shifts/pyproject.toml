@@ -1,0 +1,124 @@
+[project]
+name = "shifts"
+version = "0.1.0"
+description = "Сервис графика постов и экипажей, подтверждения смен и поиска замены (docs/shifts)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.141.1",
+    "uvicorn[standard]==0.52.4",
+    "sqlalchemy[asyncio]==2.0.52",
+    "asyncpg==0.31.0",
+    "alembic==1.19.2",
+    "pydantic==2.13.5",
+    "pydantic-settings==2.15.0",
+    "redis==8.1.0",
+    "httpx==0.28.1",
+    "pyjwt[crypto]==2.13.0",
+    "prometheus-client==0.26.0",
+    "aiosmtplib==5.1.2",
+    "openpyxl==3.1.5",
+]
+
+[project.optional-dependencies]
+tests = [
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
+    "pytest-cov==7.1.0",
+    "pytest-xdist==3.8.0",
+    "mypy==2.3.1",
+    "ruff==0.16.6",
+    "aiosmtpd==1.4.6",   # настоящий SMTP-сервер в процессе: граница почтового релея без мока клиента
+    "types-openpyxl==3.1.5.20260827",
+    "asgi-lifespan==2.1.0",   # lifespan приложения в ASGI-тестах без сервера
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+extend-exclude = ["migrations", ".venv", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "SIM", "ARG", "RET", "TC", "PL", "S", "N", "ASYNC", "RUF", "T20", "D101"]
+ignore = [
+    "E501",     # длина строки — на совести форматтера (стандарт lint.md)
+    "S104",     # bind на 0.0.0.0 — контейнер
+    "B008",     # вызов в дефолте аргумента — идиома Depends()
+    "N818",     # суффикс Error не всегда лучше доменного имени
+    "RUF001", "RUF002", "RUF003",  # кириллица в докстрингах и комментариях — норма
+    "PLC0415",  # ленивый импорт внутри функции — тяжёлый SDK тянет только выбранный бэкенд
+    "S108",     # запись в /tmp — осознанно
+    "TC001", "TC002", "TC003",  # переносы в TYPE_CHECKING — только руками: pydantic/sqlalchemy нужны типы в рантайме
+    "PLR0913",  # плоские аргументы фабрик и сервисных методов — по стандарту
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ARG", "D", "E402", "PLR", "S101", "S105", "S106", "S107", "S110", "S112", "S603", "S607", "SIM", "ASYNC240"]
+"**/conftest.py" = ["ARG", "D101", "PLR"]
+"src/db/models.py" = ["D101"]  # модели документированы в docs/shifts/data-model.md, докстринги дублировали бы контракт
+"src/db/dto.py" = ["D101"]  # DTO повторяют поля таблиц из data-model.md
+"src/db/enums.py" = ["D101"]  # значения перечислений — контракт data-model.md
+"src/db/repositories.py" = ["D101"]  # репозиторий на таблицу, имя и есть документация
+"src/services/views.py" = ["D101"]  # представления повторяют контракт api.md
+"src/services/channels/ports.py" = ["D101", "PLR2004"]  # DTO портов — контракт channels.md; границы полей заданы там же
+"src/services/channels/adapters/fake.py" = ["ARG002", "S105"]  # параметры обязательны контрактом Port'а; секрет двойника не секрет
+"src/schemas/*.py" = ["D101"]  # схемы — контракт docs/shifts/api.md
+"src/api/routers/*.py" = ["PLR0917"]  # сигнатура эндпоинта = контракт API плюс DI
+
+[tool.ruff.lint.isort]
+known-first-party = ["src", "sched_services"]
+combine-as-imports = true
+
+[tool.ruff.lint.flake8-type-checking]
+runtime-evaluated-base-classes = ["sqlalchemy.orm.DeclarativeBase", "pydantic.BaseModel", "sched_services.database.base.Base"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+line-ending = "lf"
+skip-magic-trailing-comma = false
+docstring-code-format = true
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+check_untyped_defs = true
+no_implicit_optional = true
+warn_redundant_casts = true
+warn_unused_ignores = true
+warn_return_any = false
+ignore_missing_imports = true
+show_error_codes = true
+exclude = ["build/", "dist/", "migrations/", "\\.venv/"]
+mypy_path = "../sched_services"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = ["--strict-markers", "--tb=short", "-ra", "--cov=src", "--cov-report=term-missing", "--dist=loadgroup"]
+markers = [
+    "unit: без внешних сервисов",
+    "integration: с PostgreSQL / Redis из compose",
+    "api: HTTP endpoints",
+]
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+omit = [
+    "src/worker/main.py",   # entrypoint процесса: бесконечный цикл, покрывается e2e
+    "src/cron/run.py",      # entrypoint cron: argparse + вызов job, покрывается e2e
+]
+
+[tool.coverage.report]
+fail_under = 100
+exclude_lines = [
+    "pragma: no cover",
+    "def __repr__",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+    "@abstractmethod",
+    "\\.\\.\\.\\s*$",
+    "@(typing\\.)?overload",
+]

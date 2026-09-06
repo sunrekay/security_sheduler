@@ -1,0 +1,28 @@
+# Оверлей: TLS на сервисах и edge-nginx. Dev-PKI генерирует scripts/gen-dev-pki.sh.
+x-certs: &certs ./deploy/tls:/certs:ro
+services:
+  shifts-api:
+    environment:
+      SCHED_TLS_ENABLED: "true"
+      SCHED_TLS_REQUIRE_CLIENT_CERT: "true"
+      SCHED_TLS_CA_PATH: /certs/ca.crt
+      SCHED_TLS_CERT_PATH: /certs/shifts-api.crt
+      SCHED_TLS_KEY_PATH: /certs/shifts-api.key
+    volumes: [*certs]
+    ports: !override []
+  shifts-worker:
+    environment:
+      SCHED_TLS_ENABLED: "true"
+      SCHED_TLS_CA_PATH: /certs/ca.crt
+      SCHED_TLS_CERT_PATH: /certs/shifts-worker.crt
+      SCHED_TLS_KEY_PATH: /certs/shifts-worker.key
+    volumes: [*certs]
+  web:
+    ports: !override []  # снаружи только edge: прямой 8080 закрыт
+  edge:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./deploy/edge/nginx.conf:/etc/nginx/nginx.conf:ro
+      - *certs
+    ports: ["443:443"]
+    depends_on: [shifts-api, web]

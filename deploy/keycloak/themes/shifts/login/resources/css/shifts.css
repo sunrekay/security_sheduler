@@ -1,0 +1,64 @@
+/* Экран входа как в приложении: те же токены, что в web/src/styles.css. Селекторы — id и классы keycloak.v2. */
+:root {
+  --sh-bg: #f3f5f9; --sh-surface: #ffffff; --sh-ink: #0f172a; --sh-ink-2: #475569; --sh-muted: #8592a6; --sh-line: #e6eaf0;
+  --sh-brand: #2f5bff; --sh-brand-soft: #e8eeff; --sh-bad: #dc2626; --sh-bad-soft: #fee2e2; --sh-warn: #d97706; --sh-warn-soft: #fef3c7;
+  --sh-radius: 24px; --sh-shadow: 0 10px 30px rgba(15, 23, 42, .08);
+}
+html, body#keycloak-bg, body.login-pf { background: var(--sh-bg) !important; background-image: none !important; color: var(--sh-ink); }
+body { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, Inter, system-ui, sans-serif !important; -webkit-font-smoothing: antialiased; }
+.pf-v5-c-login { display: flex; flex-direction: column; min-height: 100vh; align-items: center; justify-content: flex-start; padding: max(24px, env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); }
+.pf-v5-c-login__container { width: 100%; max-width: 440px; display: block; }
+
+/* бренд */
+#kc-header { margin: 8px 0 18px; }
+#kc-header-wrapper { text-transform: none !important; letter-spacing: -.02em; font-size: 28px; font-weight: 800; color: var(--sh-ink); text-align: center; display: grid; justify-items: center; gap: 10px; padding: 0 !important; background: none !important; }
+#kc-header-wrapper::before { content: ""; width: 64px; height: 64px; border-radius: 18px; background: url(../img/logo.svg) center/contain no-repeat; box-shadow: var(--sh-shadow); }
+#kc-header-wrapper strong { font-weight: 800; }
+
+/* карточка */
+.pf-v5-c-login__main, .card-pf { background: var(--sh-surface) !important; border-radius: var(--sh-radius) !important; box-shadow: var(--sh-shadow) !important; border: 1px solid rgba(230, 234, 240, .6); padding: 8px 4px 10px; margin: 0 auto; }
+.pf-v5-c-login__main-header { padding: 14px 20px 0; }
+#kc-page-title { font-size: 22px; font-weight: 800; letter-spacing: -.02em; color: var(--sh-ink); margin: 0 0 4px; }
+.pf-v5-c-login__main-header-utilities, #kc-locale { display: none !important; }
+.pf-v5-c-login__main-body { padding: 8px 20px 14px; }
+.pf-v5-c-login__main-footer { display: none; }
+
+/* поля */
+.pf-v5-c-form__group { margin-bottom: 14px; }
+.pf-v5-c-form__label, .pf-v5-c-form__label-text { font-size: 13px; color: var(--sh-muted); font-weight: 600; }
+.pf-v5-c-form-control { --pf-v5-c-form-control--BorderRadius: 14px; border-radius: 14px; background: var(--sh-surface); }
+.pf-v5-c-form-control > input, .pf-v5-c-form-control > select { min-height: 52px; padding: 12px 14px; font-size: 17px !important; border: 1px solid var(--sh-line); border-radius: 14px; color: var(--sh-ink); background: var(--sh-surface); }
+.pf-v5-c-form-control > input:focus { outline: 2px solid var(--sh-brand); outline-offset: 0; border-color: transparent; }
+.pf-v5-c-form-control::after, .pf-v5-c-form-control::before { display: none !important; }
+.pf-v5-c-form-control.pf-m-error > input { border-color: var(--sh-bad); }
+.pf-v5-c-input-group { border-radius: 14px; }
+.pf-v5-c-button.pf-m-control { min-width: 52px; border-radius: 0 14px 14px 0; border: 1px solid var(--sh-line); border-left: 0; color: var(--sh-muted); background: var(--sh-surface); }
+.pf-v5-c-input-group .pf-v5-c-form-control > input { border-radius: 14px 0 0 14px; }
+.pf-v5-c-helper-text__item-text.pf-m-error, .kc-feedback-text { color: var(--sh-bad); font-size: 13px; }
+
+/* кнопка */
+#kc-login, .pf-v5-c-button.pf-m-primary { width: 100%; min-height: 54px; border-radius: 16px !important; background: var(--sh-brand) !important; color: #fff !important; font-size: 17px !important; font-weight: 700 !important; border: 0; box-shadow: 0 8px 20px rgba(47, 91, 255, .28); transition: transform .08s ease; }
+#kc-login:active { transform: scale(.98); }
+#kc-form-buttons { margin-top: 6px; }
+
+/* сообщения */
+.pf-v5-c-alert { border-radius: 14px !important; border: 0 !important; margin-bottom: 14px !important; padding: 12px 14px !important; }
+.pf-v5-c-alert.pf-m-danger { background: var(--sh-bad-soft) !important; }
+.pf-v5-c-alert.pf-m-danger .pf-v5-c-alert__title, .pf-v5-c-alert.pf-m-danger .pf-v5-c-alert__icon { color: var(--sh-bad) !important; }
+.pf-v5-c-alert.pf-m-warning { background: var(--sh-warn-soft) !important; }
+.pf-v5-c-alert.pf-m-warning .pf-v5-c-alert__title, .pf-v5-c-alert.pf-m-warning .pf-v5-c-alert__icon { color: var(--sh-warn) !important; }
+.pf-v5-c-alert__title { font-weight: 600 !important; }
+
+/* прочие экраны Keycloak (смена пароля, ошибки) — в том же ключе */
+#kc-info, #kc-info-wrapper { color: var(--sh-ink-2); }
+a { color: var(--sh-brand); }
+@media (min-width: 600px) { .pf-v5-c-login { justify-content: center; } }
+
+/* уточнения после первого экрана: бренд тёмный на светлом фоне, пустые группы формы не занимают место */
+#kc-header-wrapper, #kc-header-wrapper strong, .pf-v5-c-login__header, .pf-v5-c-brand { color: var(--sh-ink) !important; }
+.pf-v5-c-form__group:empty, #kc-form-options:empty { display: none !important; margin: 0 !important; }
+.pf-v5-c-form__actions { margin-top: 4px; }
+
+/* контраст подписей и пустая группа формы (в ней только пробелы, :empty не срабатывает) */
+.pf-v5-c-form__label, .pf-v5-c-form__label-text { color: var(--sh-ink-2) !important; font-size: 14px; }
+#kc-form-login > .pf-v5-c-form__group:not(:has(input, label, button, .pf-v5-c-form__actions)) { display: none !important; }
