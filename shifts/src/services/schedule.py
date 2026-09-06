@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -25,6 +26,13 @@ def validate_cycle(cycle: list[str], window_codes: set[str] | None = None) -> No
 
 def token_for(cycle: list[str], anchor_date: date, day: date) -> str:
     return cycle[(day - anchor_date).days % len(cycle)]
+
+
+def day_token(cycle: list[str], anchor_date: date, day: date, overrides: Mapping[date, str | None]) -> str:
+    """Токен дня: точечное исключение назначения важнее цикла, None в нём означает выходной (ADR 0024)."""
+    if day in overrides:
+        return overrides[day] or OFF_DAY
+    return token_for(cycle, anchor_date, day)
 
 
 def zone(name: str) -> ZoneInfo:

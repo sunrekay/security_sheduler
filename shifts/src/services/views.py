@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time
 from uuid import UUID
 
 from src.db import enums as e, models as m
@@ -26,6 +26,35 @@ class DutyView:
     paid_minutes: int
     status: e.DutyStatus
     required_headcount: int
+
+
+@dataclass(frozen=True)
+class WindowCatalogView:
+    """Окно ресурса в каталоге организации: конструктор графика показывает код с временем (ADR 0024)."""
+
+    window_id: UUID
+    resource_id: UUID
+    resource_name: str
+    site_name: str
+    code: str
+    starts_local: time
+    duration_minutes: int
+    paid_minutes: int
+
+
+@dataclass(frozen=True)
+class PlanDayView:
+    """День плана назначения: что стоит по циклу или по правке и что из этого уже стало нарядом."""
+
+    day: date
+    window_code: str | None
+    source: str  # cycle — из цикла шаблона, exception — точечная правка дня
+    starts_at: datetime | None
+    ends_at: datetime | None
+    duty_id: UUID | None
+    seat_id: UUID | None
+    seat_status: e.SeatStatus | None
+    comment: str | None
 
 
 @dataclass(frozen=True)
@@ -60,6 +89,7 @@ class SeatView:
     warnings: list[str] = field(default_factory=list)
     replacement: bool = False  # место уже кем-то занималось: внеплановая смена (отказ, невыход), не дыра графика
     absence: AbsenceView | None = None  # ADR 0015: свой отказ, пока место свободно; только в «своих местах»
+    replaced_employee_name: str | None = None  # кого заменяют: последний сотрудник места, отличный от текущего
 
 
 @dataclass(frozen=True)
@@ -231,7 +261,8 @@ async def seat_views(
         version = await uow.versions.get_by_id(seat.current_version_id)
         assert version is not None  # noqa: S101  # инвариант I2: current_version_id всегда существует
         versions[seat.id] = version
-    names = await uow.employees.names_of(_ids(list(versions.values())))
+    prior = await uow.versions.prior_employee_of({seat.id for seat, _ in pairs})
+    names = await uow.employees.names_of(_ids(list(versions.values())) | set(prior.values()))
     out: list[SeatView] = []
     for seat, duty in pairs:
         version = versions[seat.id]
@@ -246,6 +277,7 @@ async def seat_views(
                 warnings=list((warnings or {}).get(seat.id, [])),
                 replacement=seat.id in replaced and seat.current_employee_id is None,
                 absence=AbsenceView(absence.reason_code, absence.comment, absence.reported_at) if absence else None,
+                replaced_employee_name=None if hide else names.get(prior.get(seat.id, seat.id)),
             )
         )
     return out

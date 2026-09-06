@@ -30,13 +30,14 @@ async def test_declined_seat_stays_visible_until_taken(world: World):
     assert [v.seat_id for v in views] == [seat.id]
     declined = views[0]
     assert declined.version.employee_id is None and declined.version.status is e.SeatStatus.SEARCHING
-    assert declined.replacement is True
+    assert declined.replacement is True and declined.replaced_employee_name == world.guards[0].full_name
     assert declined.absence is not None
     assert declined.absence.reason_code is e.ReasonCode.SICK and declined.absence.comment == "температура"
 
     async with world.uow() as uow:  # возврат — обычное бронирование текущей версии
         returned = await world.container.staffing.book(uow, me, seat.id, declined.version.version_no)
     assert returned.version.employee_id == world.guards[0].id and returned.absence is None
+    assert returned.replaced_employee_name is None  # вернулся сам — никого не заменяет
     assert returned.version.employee_name == world.guards[0].full_name  # ADR 0016: имя рядом с идентификатором
     assert returned.version.actor_name == world.guards[0].full_name
     assert [(v.seat_id, v.absence) for v in await mine(world, world.guards[0])] == [(seat.id, None)]

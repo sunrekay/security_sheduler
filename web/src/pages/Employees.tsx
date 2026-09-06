@@ -15,11 +15,16 @@ interface Site { site_id: string; name: string }
 
 export default function Employees() {
   const queryClient = useQueryClient();
+  const toast = useToast();
+  const [dismissing, setDismissing] = useState<Employee | null>(null);
   const list = useQuery({ queryKey: ["employees"], queryFn: () => api.get<{ items: Employee[] }>("/employees?limit=200") });
   const sites = useQuery({ queryKey: ["sites"], queryFn: () => api.get<Site[]>("/sites") });
   const form = useForm({ full_name: "", role: "guard", phone: "" });
   const [issued, setIssued] = useState<{ username: string; password: string } | null>(null);
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ["employees"] });
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["employees"] });
+    queryClient.invalidateQueries({ queryKey: ["clearances"] }); // увольнение снимает допуски (ADR 0023)
+  };
   const create = useMutation({
     mutationFn: () => api.post("/employees", { full_name: form.values.full_name, role: form.values.role, phone: form.values.phone || undefined }),
     onSuccess: () => { form.reset(); refresh(); },
@@ -34,8 +39,16 @@ export default function Employees() {
       api.post<{ password: string }>(`/employees/${id}/login/reset-password`, { password: password || undefined }),
     onSuccess: (data, vars) => setIssued({ username: list.data?.items.find((e) => e.employee_id === vars.id)?.login ?? "тот же", password: data.password }),
   });
-  const status = useMutation({ mutationFn: ({ id, value }: { id: string; value: string }) => api.patch(`/employees/${id}`, { status: value }), onSuccess: refresh });
-  const error = list.error ?? create.error ?? login.error ?? reset.error ?? status.error;
+  const status = useMutation({
+    mutationFn: ({ id, value }: { id: string; value: string }) => api.patch(`/employees/${id}`, { status: value }),
+    onSuccess: (_data, vars) => {
+      setDismissing(null);
+      if (vars.value === "dismissed") toast("ok", "Сотрудник уволен: допуски сняты, будущие смены освободились");
+      refresh();
+    },
+    onError: (e: ApiError) => toast("bad", e.message),
+  });
+  const error = list.error ?? create.error ?? login.error ?? reset.error;  // ошибки статуса показываем всплывающим сообщением
   return (
     <>
       <h1>Сотрудники</h1>
@@ -65,7 +78,7 @@ export default function Employees() {
                 <td>{emp.full_name}</td>
                 <td>{ROLE_LABEL[emp.role]}</td>
                 <td>
-                  <select value={emp.status} onChange={(e) => status.mutate({ id: emp.employee_id, value: e.target.value })}>
+                  <select value={emp.status} onChange={(e) => (e.target.value === "dismissed" ? setDismissing(emp) : status.mutate({ id: emp.employee_id, value: e.target.value }))}>
                     {["active", "on_leave", "suspended", "dismissed"].map((s) => <option key={s} value={s}>{EMPLOYEE_STATUS_TEXT[s]}</option>)}
                   </select>
                 </td>
@@ -74,13 +87,23 @@ export default function Employees() {
                   {emp.has_login ? emp.login : <LoginIssue onIssue={(name, password) => login.mutate({ id: emp.employee_id, loginName: name, password })} />}
                   {emp.has_login && <PasswordReset onReset={(password) => reset.mutate({ id: emp.employee_id, password })} />}
                 </td>
-                <td><Clearances employeeId={emp.employee_id} sites={sites.data ?? []} /></td>
+                <td><Clearances employeeId={emp.employee_id} sites={sites.data ?? []} dismissed={emp.status === "dismissed"} /></td>
                 <td className="meta">{emp.note}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+      <ConfirmSheet
+        open={dismissing !== null}
+        title={`Уволить ${dismissing?.full_name ?? ""}?`}
+        text="Допуски на объекты будут сняты, будущие смены освободятся и уйдут в замены. Принять сотрудника обратно можно, но допуски придётся выдать заново."
+        confirmLabel="Уволить"
+        danger
+        busy={status.isPending}
+        onClose={() => setDismissing(null)}
+        onConfirm={() => dismissing && status.mutate({ id: dismissing.employee_id, value: "dismissed" })}
+      />
     </>
   );
 }
@@ -114,7 +137,7 @@ function PasswordReset({ onReset }: { onReset: (password: string) => void }) {
   );
 }
 
-function Clearances({ employeeId, sites }: { employeeId: string; sites: Site[] }) {
+function Clearances({ employeeId, sites, dismissed }: { employeeId: string; sites: Site[]; dismissed: boolean }) {
   // Допуск — переключатель: выдать одним касанием, отозвать после подтверждения (отзыв открывает будущие смены на объекте).
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -138,7 +161,7 @@ function Clearances({ employeeId, sites }: { employeeId: string; sites: Site[] }
     onError: fail,
   });
   const granted = new Set(list.data?.map((c) => c.site_id));
-  const busy = grant.isPending || revoke.isPending;
+  const busy = grant.isPending || revoke.isPending || dismissed;  // уволенному допуск не выдаётся (ADR 0023)
   return (
     <>
       <span className="row">
@@ -151,6 +174,7 @@ function Clearances({ employeeId, sites }: { employeeId: string; sites: Site[] }
           );
         })}
         {sites.length === 0 && <span className="meta">объектов пока нет</span>}
+        {dismissed && <span className="meta">уволен — допуски сняты</span>}
       </span>
       <ConfirmSheet
         open={revoking !== null}

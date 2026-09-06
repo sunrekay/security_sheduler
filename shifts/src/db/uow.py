@@ -70,6 +70,10 @@ class ShiftsUnitOfWork(UnitOfWork):
         return self.repository(r.ScheduleAssignmentRepository)
 
     @property
+    def schedule_exceptions(self) -> r.ScheduleExceptionRepository:
+        return self.repository(r.ScheduleExceptionRepository)
+
+    @property
     def duties(self) -> r.DutyRepository:
         return self.repository(r.DutyRepository)
 

@@ -35,6 +35,7 @@ function seat(dayOffset: number, code: "D" | "N", status: SeatStatus, opts: { si
     warnings: opts.warnings ?? [],
     replacement: opts.replacement ?? false,
     absence: opts.absence ?? null,
+    replaced_employee_name: opts.replacement ? "Сергей Смирнов" : null,
     duty: {
       duty_id: `d-${id}`,
       site_id: "s1",

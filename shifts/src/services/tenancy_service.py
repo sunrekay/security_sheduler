@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -238,9 +238,11 @@ class TenancyService:
                 settings = await uow.settings.get_by_id(actor.organization_id)
                 for seat, duty in opened:
                     await self._outreach.open_search_if_due(uow, seat, duty, settings, now)  # type: ignore[arg-type]  # настройки есть
-            if patch.status is e.EmployeeStatus.DISMISSED and updated.dismissed_at is None:
-                updated.dismissed_at = now.date()
-                await uow.session.flush()
+            if patch.status is e.EmployeeStatus.DISMISSED:
+                if updated.dismissed_at is None:
+                    updated.dismissed_at = now.date()
+                    await uow.session.flush()
+                await self._revoke_clearances(uow, actor, employee_id, now)
             await uow.outbox.add(
                 EventType.EMPLOYEE_STATUS_CHANGED,
                 Aggregate.EMPLOYEE,
@@ -256,6 +258,21 @@ class TenancyService:
             diff={k: {"from": str(v), "to": str(getattr(updated, k))} for k, v in before.items()},
         )
         return updated
+
+    async def _revoke_clearances(self, uow: ShiftsUnitOfWork, actor: Actor, employee_id: UUID, now: datetime) -> int:
+        """Увольнение снимает действующие допуски (ADR 0023); места уже открыты сменой статуса (I17)."""
+        active = await uow.clearances.active_for_employee(employee_id)
+        for clearance in active:
+            await uow.clearances.update(clearance.id, dto.UpdateClearanceDTO(revoked_at=now))
+            await self._audit(
+                uow,
+                actor,
+                entity=e.AuditEntity.CLEARANCE,
+                entity_id=clearance.id,
+                action="delete",
+                diff={"site_id": {"from": str(clearance.site_id)}, "reason": {"to": "dismissed"}},
+            )
+        return len(active)
 
     async def issue_login(
         self, uow: ShiftsUnitOfWork, actor: Actor, employee_id: UUID, login: str, password: str | None = None

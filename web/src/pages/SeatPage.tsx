@@ -22,6 +22,12 @@ export default function SeatPage({ me }: { me: Me }) {
       <button className="ghost" style={{ paddingLeft: 0 }} onClick={() => navigate(-1)}><ArrowLeft /> Назад</button>
       <h1>Место {seat.data.position}</h1>
       <ShiftCard seat={seat.data} />
+      <div className="card who">
+        <div><span className="meta">На смене</span><strong>{seat.data.version.employee_name ?? (seat.data.version.employee_id ? "сотрудник" : "место свободно")}</strong></div>
+        {seat.data.replaced_employee_name && (
+          <div><span className="meta">{seat.data.version.employee_id ? "Заменяет" : "Заменяем"}</span><strong>{seat.data.replaced_employee_name}</strong></div>
+        )}
+      </div>
       <h2>История</h2>
       {history.length === 0 && <p className="meta">{me.role === "guard" ? "История чужого места скрыта." : "Версий нет."}</p>}
       <div className="timeline">

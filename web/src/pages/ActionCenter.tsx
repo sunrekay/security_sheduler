@@ -94,7 +94,7 @@ export default function ActionCenter({ me }: { me: Me }) {
               <ShiftCard key={seat.seat_id} seat={seat}>
                 <div className="grid" style={{ gridColumn: "1 / -1", gap: 6 }}>
                   <div className="meta">
-                    {search?.replaced_employee_name ? `заменяем: ${search.replaced_employee_name}` : "пост не закрыт графиком"}
+                    {search?.replaced_employee_name ?? seat.replaced_employee_name ? `заменяем: ${search?.replaced_employee_name ?? seat.replaced_employee_name}` : "пост не закрыт графиком"}
                     {search ? ` · ${search.candidates_eligible} ${plural(search.candidates_eligible, ["подходит", "подходят", "подходят"])}` : ""}
                   </div>
                   <div className="row">

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as dtime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -31,14 +31,26 @@ from src.services.common import (
 )
 from src.services.notifications_service import NotificationService
 from src.services.outreach_service import OutreachService
-from src.services.schedule import OFF_DAY, token_for, validate_cycle, window_bounds, zone
+from src.services.schedule import OFF_DAY, day_token, validate_cycle, window_bounds, zone
 from src.services.seat_engine import SeatEngine, period_months, period_start_for
-from src.services.views import SeatView, seat_views
+from src.services.views import PlanDayView, SeatView, WindowCatalogView, seat_views
 
 ABSENCE_REASONS = (e.ReasonCode.SICK, e.ReasonCode.FAMILY, e.ReasonCode.TRANSPORT, e.ReasonCode.OTHER)
 SUMMARY_WINDOW = timedelta(days=90)  # ADR 0022: отказы и неявки в сводке сотрудника
 LATE_ABSENCE_MINUTES = 120  # отказ меньше чем за два часа до смены
 ACTION_WINDOW = timedelta(hours=48)  # неподтверждённые смены, которые уже пора трогать
+MAX_PLAN_DAYS = 92  # ADR 0024: горизонт плана назначения за один запрос
+
+
+@dataclass(frozen=True)
+class ExceptionApplied:
+    """Результат правки дня графика: что записано и что из этого сразу изменилось в нарядах (ADR 0024)."""
+
+    day: date
+    window_code: str | None
+    duties_created: int
+    seats_created: int
+    released_seats: int
 
 
 @dataclass(frozen=True)
@@ -287,8 +299,11 @@ class StaffingService:
     ) -> ClearanceGrant:
         """Выдача допуска; повторная выдача возвращает сотрудника на места, открытые отзывом (ADR 0019)."""
         require_admin(actor)
-        if await uow.employees.get_in_org(actor.organization_id, employee_id) is None:
+        employee = await uow.employees.get_in_org(actor.organization_id, employee_id)
+        if employee is None:
             raise NotFoundError("employee")
+        if employee.status is e.EmployeeStatus.DISMISSED:  # ADR 0023: увольнение снимает допуски и закрывает выдачу
+            raise DomainValidationError("уволенному сотруднику допуск не выдаётся")
         if await uow.sites.get_by_id(site_id) is None:
             raise NotFoundError("site")
         if expires_at is not None and expires_at < granted_at:
@@ -510,11 +525,236 @@ class StaffingService:
         require_admin(actor)
         return await uow.assignments.list_by_org(actor.organization_id)
 
+    # ------------------------------------------------- конструктор графика (ADR 0024)
+
+    async def list_windows(self, uow: ShiftsUnitOfWork, actor: Actor) -> list[WindowCatalogView]:
+        """Каталог активных окон организации: код с временем, ресурсом и объектом."""
+        require_admin(actor)
+        return [
+            WindowCatalogView(
+                window_id=window.id,
+                resource_id=window.resource_id,
+                resource_name=resource_name,
+                site_name=site_name,
+                code=window.code,
+                starts_local=window.starts_local,
+                duration_minutes=window.duration_minutes,
+                paid_minutes=window.paid_minutes,
+            )
+            for window, resource_name, site_name in await uow.windows.catalog(actor.organization_id)
+        ]
+
+    async def _assignment_for_edit(
+        self, uow: ShiftsUnitOfWork, actor: Actor, assignment_id: UUID
+    ) -> tuple[m.ScheduleAssignment, m.Resource, m.Site]:
+        require_admin(actor)
+        assignment = await uow.assignments.get_by_id(assignment_id)
+        if assignment is None or assignment.organization_id != actor.organization_id:
+            raise NotFoundError("assignment")
+        resource = await uow.resources.get_by_id(assignment.resource_id)
+        site = await uow.sites.get_by_id(resource.site_id) if resource is not None else None
+        if resource is None or site is None:  # pragma: no cover  # назначение создаётся только на живой ресурс
+            raise NotFoundError("resource")
+        return assignment, resource, site
+
+    async def _org_today(self, uow: ShiftsUnitOfWork, actor: Actor) -> date:
+        organization = await uow.organizations.get_by_id(actor.organization_id)
+        return utc_now().astimezone(zone(organization.timezone if organization else "UTC")).date()
+
+    @staticmethod
+    def _check_day(assignment: m.ScheduleAssignment, day: date, today: date) -> None:
+        """Прошлое правится через наряд, а не через график; день должен попадать в период назначения."""
+        if day < today:
+            raise DomainValidationError("правка дня возможна начиная с сегодняшнего")
+        if day < assignment.valid_from or (assignment.valid_to is not None and day > assignment.valid_to):
+            raise DomainValidationError("день вне периода назначения")
+
+    async def assignment_plan(
+        self, uow: ShiftsUnitOfWork, actor: Actor, assignment_id: UUID, *, start: date, end: date
+    ) -> list[PlanDayView]:
+        """План назначения по дням: токен цикла или правка, окно, время и уже созданное место сотрудника."""
+        assignment, resource, site = await self._assignment_for_edit(uow, actor, assignment_id)
+        if end < start:
+            raise DomainValidationError("конец периода раньше начала")
+        if (end - start).days + 1 > MAX_PLAN_DAYS:
+            raise DomainValidationError(f"период плана больше {MAX_PLAN_DAYS} дней")
+        template = await uow.templates.get_by_id(assignment.template_id)
+        if template is None:  # pragma: no cover  # назначение создаётся только на живой шаблон
+            raise NotFoundError("template")
+        rows = {row.day: row for row in await uow.schedule_exceptions.in_range([assignment.id], start, end)}
+        overrides = {day: row.window_code for day, row in rows.items()}
+        windows = {w.code: w for w in await uow.windows.active_for(resource.id)}
+        tz = zone(site.timezone)
+        seats = {
+            duty.duty_date: (seat, duty)
+            for seat, duty in await uow.seats.seats_with_duties(
+                actor.organization_id,
+                start=datetime.combine(start, dtime.min, tzinfo=tz),
+                end=datetime.combine(end + timedelta(days=1), dtime.min, tzinfo=tz),
+                employee_id=assignment.employee_id,
+                resource_ids=[resource.id],
+            )
+        }
+        plan: list[PlanDayView] = []
+        day = max(start, assignment.valid_from)
+        last = min(end, assignment.valid_to) if assignment.valid_to else end
+        while day <= last:
+            token = day_token(list(template.cycle), assignment.anchor_date, day, overrides)
+            code = None if token == OFF_DAY else token
+            shift_window = windows.get(code) if code else None
+            bounds = (
+                window_bounds(day, shift_window.starts_local, shift_window.duration_minutes, tz)
+                if shift_window
+                else (None, None)
+            )
+            placed = seats.get(day)
+            plan.append(
+                PlanDayView(
+                    day=day,
+                    window_code=code,
+                    source="exception" if day in overrides else "cycle",
+                    starts_at=bounds[0],
+                    ends_at=bounds[1],
+                    duty_id=placed[1].id if placed else None,
+                    seat_id=placed[0].id if placed else None,
+                    seat_status=placed[0].current_status if placed else None,
+                    comment=rows[day].comment if day in rows else None,
+                )
+            )
+            day += timedelta(days=1)
+        return plan
+
+    async def set_exception(
+        self,
+        uow: ShiftsUnitOfWork,
+        actor: Actor,
+        assignment_id: UUID,
+        day: date,
+        *,
+        window_code: str | None,
+        comment: str | None,
+    ) -> ExceptionApplied:
+        """Правка дня: окно вместо цикла или выходной. Применяется сразу, а не ночной генерацией."""
+        assignment, resource, site = await self._assignment_for_edit(uow, actor, assignment_id)
+        self._check_day(assignment, day, await self._org_today(uow, actor))
+        if window_code is not None and window_code not in {w.code for w in await uow.windows.active_for(resource.id)}:
+            raise DomainValidationError(f"у ресурса нет действующего окна {window_code}")
+        existing = await uow.schedule_exceptions.find_day(assignment_id, day)
+        if existing is None:
+            async with unique_guard(uow, "day", "правка на этот день уже есть"):
+                row = await uow.schedule_exceptions.create(
+                    dto.CreateScheduleExceptionDTO(
+                        organization_id=actor.organization_id,
+                        assignment_id=assignment_id,
+                        day=day,
+                        window_code=window_code,
+                        comment=comment,
+                        created_by=actor.employee_id,
+                    )
+                )
+        else:
+            updated = await uow.schedule_exceptions.update(
+                existing.id, dto.UpdateScheduleExceptionDTO(window_code=window_code, comment=comment)
+            )
+            assert updated is not None  # noqa: S101  # строка выбрана выше
+            row = updated
+        await self._audit(
+            uow,
+            actor,
+            entity=e.AuditEntity.SCHEDULE_EXCEPTION,
+            entity_id=row.id,
+            action="create" if existing is None else "update",
+            diff={"day": {"to": day.isoformat()}, "window_code": {"to": window_code or OFF_DAY}},
+        )
+        return await self._apply_day(
+            uow, actor, assignment=assignment, resource=resource, site=site, day=day, window_code=window_code
+        )
+
+    async def drop_exception(
+        self, uow: ShiftsUnitOfWork, actor: Actor, assignment_id: UUID, day: date
+    ) -> ExceptionApplied:
+        """Возврат дня к циклу шаблона: правка удаляется, день пересчитывается по циклу."""
+        assignment, resource, site = await self._assignment_for_edit(uow, actor, assignment_id)
+        self._check_day(assignment, day, await self._org_today(uow, actor))
+        existing = await uow.schedule_exceptions.find_day(assignment_id, day)
+        if existing is None:
+            raise NotFoundError("schedule_exception")
+        await uow.schedule_exceptions.delete(existing.id)
+        await self._audit(
+            uow,
+            actor,
+            entity=e.AuditEntity.SCHEDULE_EXCEPTION,
+            entity_id=existing.id,
+            action="delete",
+            diff={"day": {"from": day.isoformat()}},
+        )
+        template = await uow.templates.get_by_id(assignment.template_id)
+        if template is None:  # pragma: no cover  # назначение создаётся только на живой шаблон
+            raise NotFoundError("template")
+        token = day_token(list(template.cycle), assignment.anchor_date, day, {})
+        return await self._apply_day(
+            uow,
+            actor,
+            assignment=assignment,
+            resource=resource,
+            site=site,
+            day=day,
+            window_code=None if token == OFF_DAY else token,
+        )
+
+    async def _apply_day(
+        self,
+        uow: ShiftsUnitOfWork,
+        actor: Actor,
+        *,
+        assignment: m.ScheduleAssignment,
+        resource: m.Resource,
+        site: m.Site,
+        day: date,
+        window_code: str | None,
+    ) -> ExceptionApplied:
+        """Смены этого дня приводятся к правке: лишнее место освобождается, нужное создаётся.
+
+        Место того же окна не трогаем — иначе смена статуса и поиск запускались бы на ровном месте.
+        """
+        report = GenerationReport()
+        now = utc_now()
+        opened = await self._engine.open_future_seats(
+            uow,
+            employee_id=assignment.employee_id,
+            reason_code=e.ReasonCode.SCHEDULE_EXCEPTION,
+            actor_id=actor.employee_id,
+            now=now,
+            resource_ids={resource.id},
+            day=day,
+            except_window_code=window_code,
+        )
+        await self._start_searches(uow, opened, now)
+        released = len(opened)
+        if window_code is not None:
+            settings = await uow.settings.get_by_id(actor.organization_id)
+            if settings is None:  # pragma: no cover  # настройки создаются с организацией
+                raise NotFoundError("settings")
+            await self._fill_demand(
+                uow,
+                actor.organization_id,
+                settings=settings,
+                resources={resource.id: resource},
+                sites={site.id: site},
+                demand={(resource.id, day, window_code): [assignment.employee_id]},
+                report=report,
+            )
+        return ExceptionApplied(
+            day=day,
+            window_code=window_code,
+            duties_created=report.duties_created,
+            seats_created=report.seats_created,
+            released_seats=released,
+        )
+
     # ------------------------------------------------------------ генерация
 
-    async def generate_duties(  # noqa: PLR0912  # генерация: ветвление по токенам и позициям читается линейно
-        self, uow: ShiftsUnitOfWork, organization_id: UUID, today: date
-    ) -> GenerationReport:
+    async def generate_duties(self, uow: ShiftsUnitOfWork, organization_id: UUID, today: date) -> GenerationReport:
         """Идемпотентно: наряд и места создаются, если их нет; занятые места не трогаются."""
         report = GenerationReport()
         settings = await uow.settings.get_by_id(organization_id)
@@ -525,8 +765,7 @@ class StaffingService:
         templates = {t.id: t for t in await uow.templates.list_by_org(organization_id)}
         resources = {r.id: r for r in await uow.resources.list_by_org(organization_id)}
         sites = {s.id: s for s in await uow.sites.list_by_org(organization_id)}
-        windows_cache: dict[UUID, dict[str, m.ShiftWindow]] = {}
-        now = utc_now()
+        overrides = await self._overrides(uow, assignments, today, horizon_end)
         demand: dict[tuple[UUID, date, str], list[UUID]] = {}
         for assignment in assignments:
             template = templates.get(assignment.template_id)
@@ -535,11 +774,42 @@ class StaffingService:
                 continue
             day = max(today, assignment.valid_from)
             last = min(horizon_end, assignment.valid_to) if assignment.valid_to else horizon_end
+            days = overrides.get(assignment.id, {})
             while day <= last:
-                token = token_for(list(template.cycle), assignment.anchor_date, day)
+                token = day_token(list(template.cycle), assignment.anchor_date, day, days)
                 if token != OFF_DAY:
                     demand.setdefault((resource.id, day, token), []).append(assignment.employee_id)
                 day += timedelta(days=1)
+        await self._fill_demand(
+            uow, organization_id, settings=settings, resources=resources, sites=sites, demand=demand, report=report
+        )
+        return report
+
+    @staticmethod
+    async def _overrides(
+        uow: ShiftsUnitOfWork, assignments: list[m.ScheduleAssignment], start: date, end: date
+    ) -> dict[UUID, dict[date, str | None]]:
+        """Исключения назначений за период: день → код окна либо None (выходной). ADR 0024."""
+        rows = await uow.schedule_exceptions.in_range([a.id for a in assignments], start, end)
+        found: dict[UUID, dict[date, str | None]] = {}
+        for row in rows:
+            found.setdefault(row.assignment_id, {})[row.day] = row.window_code
+        return found
+
+    async def _fill_demand(  # закрытие спроса: ветвление по позициям читается линейно
+        self,
+        uow: ShiftsUnitOfWork,
+        organization_id: UUID,
+        *,
+        settings: m.OrganizationSettings,
+        resources: dict[UUID, m.Resource],
+        sites: dict[UUID, m.Site],
+        demand: dict[tuple[UUID, date, str], list[UUID]],
+        report: GenerationReport,
+    ) -> None:
+        """Создаёт недостающие наряды и места под спрос; занятые места не трогает."""
+        windows_cache: dict[UUID, dict[str, m.ShiftWindow]] = {}
+        now = utc_now()
         for (resource_id, day, code), employee_ids in sorted(
             demand.items(), key=lambda kv: (str(kv[0][0]), kv[0][1], kv[0][2])
         ):
@@ -597,7 +867,6 @@ class StaffingService:
                     params={"resource_name": resource.name, "site_name": site.name, "duty_date_local": day.isoformat()},
                     now=now,
                 )
-        return report
 
     # ------------------------------------------------------------ чтение
 

@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { installTransport, type Transport } from "../lib/api";
 import { CabinetApp } from "../App";
 import { me, mine, notifications, open } from "./fixtures";
-import { assignableFor, assignments, duties, employees, members, policy, reports, resources, roles, searchDetail, searches, settings, sites, subordinates, summaryOf, teams, templates, windows } from "./desk";
+import { assignableFor, assignments, catalogWindows, duties, editDay, employees, members, planFor, policy, reports, resetDay, resources, roles, searchDetail, searches, settings, sites, subordinates, summaryOf, teams, templates, windows } from "./desk";
 import { Route, Routes, useLocation } from "react-router-dom";
 
 const state = { mine: [...mine], open: [...open], notifications: [...notifications] };
@@ -21,10 +21,22 @@ const transport: Transport = async <T,>(method: string, path: string, body?: unk
   if (route === "/sites") return sites as T;
   if (route === "/resources") return resources as T;
   if (/^\/resources\/[^/]+\/windows$/.test(route)) return windows as T;
-  if (route === "/schedule/templates") return templates as T;
-  if (route === "/schedule/assignments") return assignments as T;
-  if (route === "/settings") return settings as T;
-  if (route === "/settings/policy") return policy as T;
+  if (route === "/schedule-templates") return templates as T;
+  if (route === "/schedule-assignments") return assignments as T;
+  if (route === "/shift-windows") return catalogWindows as T;
+  const planMatch = route.match(/^\/schedule-assignments\/([^/]+)\/plan$/);
+  if (planMatch) {
+    const params = new URLSearchParams(path.split("?")[1] ?? "");
+    return planFor(planMatch[1], params.get("from") ?? "", params.get("to") ?? "") as T;
+  }
+  const dayMatch = route.match(/^\/schedule-assignments\/([^/]+)\/exceptions\/([^/]+)$/);
+  if (dayMatch) {
+    const [, assignmentId, day] = dayMatch;
+    if (method === "DELETE") return resetDay(assignmentId, day) as T;
+    return editDay(assignmentId, day, (payload.window_code as string | null) ?? null, (payload.comment as string | null) ?? null) as T;
+  }
+  if (route === "/organization/settings") return settings as T;
+  if (route === "/organization/labor-policy") return policy as T;
   if (route === "/teams") return teams as T;
   if (/^\/teams\/[^/]+\/members$/.test(route)) return members as T;
   if (route === "/duties") return duties as T;

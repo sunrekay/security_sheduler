@@ -101,7 +101,11 @@ export default function TeamSchedule({ me }: { me: Me }) {
               return (
                 <ShiftCard key={seat.seat_id} seat={seat}>
                   <div className="grid" style={{ gridColumn: "1 / -1", gap: 6 }}>
-                    {person ? <div className="person">{person}</div> : <div className="meta">место свободно</div>}
+                    {person ? (
+                      <div className="person">{person}{seat.replaced_employee_name ? <span className="meta"> · вместо: {seat.replaced_employee_name}</span> : null}</div>
+                    ) : (
+                      <div className="meta">место свободно{seat.replaced_employee_name ? ` · заменяем: ${seat.replaced_employee_name}` : ""}</div>
+                    )}
                     <div className="row">
                       {occupied && !started && <button className="secondary" onClick={() => setPending({ kind: "absence", seat })}>Невыход</button>}
                       {occupied && started && (

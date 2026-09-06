@@ -59,6 +59,7 @@ class SeatOut(ApiModel):
     warnings: list[str] = Field(default_factory=list)
     replacement: bool = False
     absence: AbsenceOut | None = None  # ADR 0015: только в GET /seats/mine — свой отказ, пока место свободно
+    replaced_employee_name: str | None = None  # кого заменяют: последний сотрудник места, отличный от текущего
 
 
 class SeatDetailOut(SeatOut):

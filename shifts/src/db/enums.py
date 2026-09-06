@@ -83,6 +83,7 @@ class ReasonCode(StrEnum):
     CLEARANCE_REVOKED = "clearance_revoked"
     DUTY_CANCELLED = "duty_cancelled"
     NO_SHOW_REPLACEMENT = "no_show_replacement"
+    SCHEDULE_EXCEPTION = "schedule_exception"
 
 
 class ReportedVia(StrEnum):
@@ -229,4 +230,5 @@ class AuditEntity(StrEnum):
     CLEARANCE = "clearance"
     SCHEDULE_TEMPLATE = "schedule_template"
     SCHEDULE_ASSIGNMENT = "schedule_assignment"
+    SCHEDULE_EXCEPTION = "schedule_exception"
     DUTY = "duty"

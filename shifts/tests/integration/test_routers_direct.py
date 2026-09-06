@@ -167,6 +167,23 @@ async def test_router_handlers_direct(world: World):
         factory(admin),
         container,
     )
+    catalog = await schedule.list_windows(admin, factory(admin), container)
+    assert {w.code for w in catalog} >= {"S24"} and all(w.site_name for w in catalog)
+    edited = days_ahead(6)  # день за пределами списка нарядов ниже: правка не должна менять его состав
+    applied = await schedule.set_exception(
+        assignment.assignment_id,
+        edited,
+        staffing_schemas.ExceptionPut(window_code="S24", comment="выход по просьбе"),
+        admin,
+        factory(admin),
+        container,
+    )
+    assert applied.day == edited and applied.window_code == "S24"
+    plan = await schedule.assignment_plan(assignment.assignment_id, admin, factory(admin), container, frm, edited)
+    assert plan[-1].day == edited and plan[-1].source == "exception" and plan[-1].comment == "выход по просьбе"
+    dropped = await schedule.drop_exception(assignment.assignment_id, edited, admin, factory(admin), container)
+    assert dropped.day == edited
+
     ended = await schedule.end_assignment(
         assignment.assignment_id, staffing_schemas.AssignmentPatch(valid_to=to), admin, factory(admin), container
     )

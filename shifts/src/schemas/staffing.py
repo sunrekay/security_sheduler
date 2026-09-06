@@ -122,6 +122,49 @@ class TemplateOut(ApiModel):
     is_active: bool
 
 
+class WindowCatalogOut(ApiModel):
+    """Окно в каталоге организации: конструктор графика показывает код вместе с временем (ADR 0024)."""
+
+    window_id: UUID
+    resource_id: UUID
+    resource_name: str
+    site_name: str
+    code: str
+    starts_local: time
+    duration_minutes: int
+    paid_minutes: int
+
+
+class PlanDayOut(ApiModel):
+    """День плана назначения: что стоит по циклу или правке и что из этого уже стало сменой."""
+
+    day: date
+    window_code: str | None
+    source: str  # cycle | exception
+    starts_at: datetime | None
+    ends_at: datetime | None
+    duty_id: UUID | None
+    seat_id: UUID | None
+    seat_status: e.SeatStatus | None
+    comment: str | None
+
+
+class ExceptionPut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    window_code: str | None = Field(default=None, pattern=WINDOW_CODE)  # null — выходной
+    comment: str | None = Field(default=None, max_length=200)
+
+
+class ExceptionAppliedOut(ApiModel):
+    """Что изменила правка дня: созданные наряд и место либо освобождённое место сотрудника."""
+
+    day: date
+    window_code: str | None
+    duties_created: int
+    seats_created: int
+    released_seats: int
+
+
 class AssignmentCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     employee_id: UUID

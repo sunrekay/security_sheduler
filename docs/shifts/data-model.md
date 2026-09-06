@@ -280,6 +280,20 @@
 valid_to, '[]') WITH &&)`. При создании сервис проверяет, что все токены шаблона, кроме `-`,
 есть среди активных окон ресурса; иначе `DOMAIN_VALIDATION`.
 
+`schedule_exceptions` — точечная правка дня назначения (ADR 0024)
+
+| Поле | Тип | Null | Default | Ограничения |
+|---|---|---|---|---|
+| `id` | uuid | нет | `gen_random_uuid()` | PK |
+| `assignment_id` | uuid | нет | — | FK `schedule_assignments` |
+| `day` | date | нет | — | unique `(assignment_id, day)` |
+| `window_code` | text | да | — | 1..8; NULL — выходной |
+| `comment` | text | да | — | ≤ 200 |
+| `created_by` | uuid | нет | — | FK `employees` |
+
+Токен дня: исключение важнее цикла. День вне периода назначения и день раньше сегодняшнего
+сервис не принимает; `window_code` проверяется по активным окнам ресурса.
+
 ### Наряды и места
 
 `duties`

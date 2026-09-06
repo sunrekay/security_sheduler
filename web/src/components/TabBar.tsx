@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType, type SVGProps } from "react";
+import { useEffect, useRef, useState, type ComponentType, type CSSProperties, type SVGProps } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { BottomSheet } from "../lib/sheet";
 import { Dots } from "../lib/icons";
@@ -40,11 +40,13 @@ export function TabBar({ items, context }: { items: TabItem[]; context?: string 
   }, []);
   const overflow = items.length > PRIMARY + 1;
   const columns = overflow ? Math.min(items.length + 1, 10) : items.length;
+  // число колонок по числу разделов: на узком экране при переполнении — четыре плюс «Ещё», иначе ровно столько, сколько разделов
+  const layout = { "--cols": String(columns), "--cols-narrow": String(overflow ? PRIMARY + 1 : items.length) } as CSSProperties;
   const rest = overflow ? items.slice(PRIMARY) : [];
   const restActive = rest.some((i) => (i.end ? location.pathname === i.to : location.pathname.startsWith(i.to)));
   return (
     <>
-      <nav ref={nav} className={`tabbar${items.length > 4 ? " wide" : ""}`} aria-label="Разделы" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
+      <nav ref={nav} className={`tabbar${items.length > 4 ? " wide" : ""}`} aria-label="Разделы" style={layout}>
         {items.map((i) => (
           <NavLink key={i.to} to={i.to} end={i.end} className={rest.includes(i) ? "extra" : ""}>
             <i.icon />

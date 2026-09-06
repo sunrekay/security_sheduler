@@ -108,7 +108,10 @@ function MineFacts({ s }: { s: MineSummary }) {
   );
 }
 
-/** Месяц как тепловая карта: укомплектованность команды (`summaries`) или статус своих смен (`mine`, ADR 0015). */
+/** Ячейка дня: тон заливки, подпись для читалок и знаки внутри клетки. */
+export interface Cell { tone: Tone; text: string; facts: ReactNode }
+
+/** Месяц как тепловая карта: команда (`summaries`), свои смены (`mine`, ADR 0015) или своя раскраска (`paint`, ADR 0024). */
 export function MonthCalendar({
   month,
   today,
@@ -117,6 +120,8 @@ export function MonthCalendar({
   onSelect,
   summaries,
   mine,
+  paint,
+  title: ownTitle,
   compact = false,
   loading = false,
   legend = true,
@@ -128,9 +133,11 @@ export function MonthCalendar({
   onSelect: (d: DayKey) => void;
   summaries?: Map<DayKey, DaySummary>;
   mine?: Map<DayKey, MineSummary>;
+  paint?: (day: DayKey) => Cell;
+  title?: string;
   compact?: boolean;
   loading?: boolean;
-  legend?: boolean;
+  legend?: boolean | ReactNode;
 }) {
   const grid = useMemo(() => monthGrid(month), [month]);
   const [direction, setDirection] = useState<"left" | "right">("left");
@@ -170,7 +177,8 @@ export function MonthCalendar({
     return acc;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [grid, month, mine]);
-  const cellOf = (key: DayKey): { tone: Tone; text: string; facts: ReactNode } => {
+  const cellOf = (key: DayKey): Cell => {
+    if (paint) return paint(key);
     if (mine) {
       const s = mine.get(key);
       return { tone: toneOfMine(s), text: describeMine(s), facts: s && s.shifts > 0 ? <MineFacts s={s} /> : null };
@@ -178,7 +186,9 @@ export function MonthCalendar({
     const s = summaries?.get(key);
     return { tone: toneOf(s), text: describeSummary(s), facts: s && s.total > 0 ? <TeamFacts s={s} compact={compact} /> : null };
   };
-  const title = mine
+  const title = ownTitle
+    ? ownTitle
+    : mine
     ? mineTotals.shifts > 0 && describeMine(mineTotals)
     : monthTotals.total > 0 && (
         `${monthTotals.duties} ${plural(monthTotals.duties, ["наряд", "наряда", "нарядов"])}` +
@@ -188,7 +198,7 @@ export function MonthCalendar({
       );
   const { y, m } = keyParts(month);
   return (
-    <section className={`cal${compact ? " compact" : ""}${loading ? " loading" : ""}`} aria-label={mine ? "Календарь смен" : "Календарь нарядов"}>
+    <section className={`cal${compact ? " compact" : ""}${loading ? " loading" : ""}`} aria-label={paint ? "Календарь графика" : mine ? "Календарь смен" : "Календарь нарядов"}>
       <div className="cal-head">
         <button type="button" className="ghost icon" aria-label="Предыдущий месяц" onClick={() => shift(-1)}><ArrowLeft /></button>
         <div className="cal-title">
@@ -225,7 +235,8 @@ export function MonthCalendar({
           );
         })}
       </div>
-      {legend && <div className="cal-legend" aria-hidden="true">
+      {legend !== true && legend !== false && <div className="cal-legend" aria-hidden="true">{legend}</div>}
+      {legend === true && <div className="cal-legend" aria-hidden="true">
         {mine ? (
           <><span><i className="warn" /> ждёт подтверждения</span><span><i className="ok" /> подтверждена</span><span><i className="bad" /> отказ</span><span><i className="done" /> отработана</span></>
         ) : (

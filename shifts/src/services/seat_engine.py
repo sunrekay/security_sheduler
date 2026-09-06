@@ -383,11 +383,21 @@ class SeatEngine:
         actor_id: UUID | None,
         now: datetime,
         resource_ids: set[UUID] | None = None,
+        day: date | None = None,
+        except_window_code: str | None = None,
     ) -> list[tuple[m.Seat, m.Duty]]:
-        """Открывает только будущие места сотрудника; прошедшие и чужие не меняются (I17)."""
+        """Открывает только будущие места сотрудника; прошедшие и чужие не меняются (I17).
+
+        `day` сужает выборку до одной даты, `except_window_code` оставляет место этого окна нетронутым:
+        правка дня меняет окно и снимает человека только со старой смены (ADR 0024).
+        """
         opened: list[tuple[m.Seat, m.Duty]] = []
         for seat, duty in await uow.seats.future_of_employee(employee_id, now):
             if resource_ids is not None and duty.resource_id not in resource_ids:
+                continue
+            if day is not None and duty.duty_date != day:
+                continue
+            if except_window_code is not None and duty.window_code == except_window_code:
                 continue
             locked = await uow.seats.lock(seat.id)
             assert locked is not None  # noqa: S101  # строка только что выбрана

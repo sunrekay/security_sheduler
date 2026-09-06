@@ -335,6 +335,21 @@ class ScheduleAssignment(CreatedAtMixin, Base):
 # ---------------------------------------------------------------- наряды и места
 
 
+class ScheduleException(CreatedAtMixin, Base):
+    """Точечная правка одного дня назначения (ADR 0024): окно вместо цикла или выходной."""
+
+    __tablename__ = "schedule_exceptions"
+    __table_args__ = (UniqueConstraint("assignment_id", "day"),)
+
+    id: Mapped[UUID] = uuid_pk()
+    organization_id: Mapped[UUID] = org_fk()
+    assignment_id: Mapped[UUID] = fk("schedule_assignments.id")
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    window_code: Mapped[str | None] = mapped_column(String(8))  # NULL — выходной
+    comment: Mapped[str | None] = mapped_column(String(200))
+    created_by: Mapped[UUID] = fk("employees.id")
+
+
 class Duty(CreatedAtMixin, Base):
     __tablename__ = "duties"
     __table_args__ = (

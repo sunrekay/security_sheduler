@@ -71,6 +71,7 @@ async def test_absence_opens_search_board_and_booking(world: World):
     async with world.uow() as uow:
         booked = await world.container.staffing.book(uow, world.actor(world.guards[1]), seat.id, version_no)
         assert booked.version.status is e.SeatStatus.PLANNED
+        assert booked.replaced_employee_name == world.guards[0].full_name  # кого заменяет взявший место
         refreshed = await uow.searches.get_by_id(search.id)
         assert refreshed.state is e.SearchState.FILLED and refreshed.close_reason is e.CloseReason.BOOKED
     async with world.uow() as uow:  # ADR 0018: закрытый поиск знает, кто взял смену

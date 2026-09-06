@@ -256,6 +256,20 @@ class UpdateScheduleAssignmentDTO(_DTO):
     valid_to: date | None = None
 
 
+class CreateScheduleExceptionDTO(_DTO):
+    organization_id: UUID
+    assignment_id: UUID
+    day: date
+    created_by: UUID
+    window_code: str | None = None
+    comment: str | None = None
+
+
+class UpdateScheduleExceptionDTO(_DTO):
+    window_code: str | None = None
+    comment: str | None = None
+
+
 # наряды и места
 class CreateDutyDTO(_DTO):
     organization_id: UUID

@@ -34,6 +34,48 @@ export const windows = [
   { window_id: "w2", code: "N", starts_local: "20:00:00", duration_minutes: 720, paid_minutes: 660 },
 ];
 export const templates = [{ template_id: "tpl1", name: "2/2 день-ночь", cycle: ["D", "N", "-", "-"], is_active: true }];
+export const catalogWindows = [
+  { window_id: "w1", resource_id: "r1", resource_name: "Пост 1, главный вход", site_name: "ТЦ «Заря»", code: "D", starts_local: "08:00:00", duration_minutes: 720, paid_minutes: 660 },
+  { window_id: "w2", resource_id: "r1", resource_name: "Пост 1, главный вход", site_name: "ТЦ «Заря»", code: "N", starts_local: "20:00:00", duration_minutes: 720, paid_minutes: 660 },
+  { window_id: "w3", resource_id: "r2", resource_name: "Пост 2, КПП", site_name: "Склад «Восток»", code: "S24", starts_local: "09:00:00", duration_minutes: 1440, paid_minutes: 1320 },
+];
+const EXCEPTIONS: Record<string, { code: string | null; comment: string | null }> = {};
+/** План назначения: цикл шаблона плюс правки, наложенные в этой сессии превью (ADR 0024). */
+export function planFor(assignmentId: string, from: string, to: string) {
+  const assignment = assignments.find((a) => a.assignment_id === assignmentId) ?? assignments[0];
+  const template = templates.find((t) => t.template_id === assignment.template_id) ?? templates[0];
+  const dayMs = 86400000;
+  const start = Date.parse(`${from}T00:00:00Z`);
+  const anchor = Date.parse(`${assignment.anchor_date}T00:00:00Z`);
+  const days = Math.round((Date.parse(`${to}T00:00:00Z`) - start) / dayMs);
+  return Array.from({ length: days + 1 }, (_, i) => {
+    const at = start + i * dayMs;
+    const key = new Date(at).toISOString().slice(0, 10);
+    const index = ((Math.round((at - anchor) / dayMs) % template.cycle.length) + template.cycle.length) % template.cycle.length;
+    const edit = EXCEPTIONS[`${assignmentId}:${key}`];
+    const token = edit ? edit.code : template.cycle[index] === "-" ? null : template.cycle[index];
+    const window = catalogWindows.find((w) => w.code === token && w.resource_id === assignment.resource_id);
+    return {
+      day: key,
+      window_code: token,
+      source: edit ? "exception" : "cycle",
+      starts_at: window ? `${key}T${window.starts_local}Z` : null,
+      ends_at: window ? new Date(at + window.duration_minutes * 60000).toISOString() : null,
+      duty_id: token && i < 8 ? `duty-${key}` : null,
+      seat_id: token && i < 8 ? `seat-${key}` : null,
+      seat_status: token && i < 8 ? "planned" : null,
+      comment: edit?.comment ?? null,
+    };
+  });
+}
+export function editDay(assignmentId: string, day: string, code: string | null, comment: string | null) {
+  EXCEPTIONS[`${assignmentId}:${day}`] = { code, comment };
+  return { day, window_code: code, duties_created: code ? 1 : 0, seats_created: code ? 1 : 0, released_seats: code ? 0 : 1 };
+}
+export function resetDay(assignmentId: string, day: string) {
+  delete EXCEPTIONS[`${assignmentId}:${day}`];
+  return { day, window_code: null, duties_created: 0, seats_created: 0, released_seats: 0 };
+}
 export const assignments = [
   { assignment_id: "a1", employee_id: guard.employee_id, template_id: "tpl1", resource_id: "r1", anchor_date: "2026-09-01", valid_from: "2026-09-01", valid_to: null },
   { assignment_id: "a2", employee_id: ids(11), template_id: "tpl1", resource_id: "r1", anchor_date: "2026-09-03", valid_from: "2026-09-01", valid_to: null },

@@ -148,6 +148,7 @@ services:
     volumes:
       - ./shifts:/app
       - *lib-mount
+      - ./web/src:/web/src:ro  # сторож контракта: пути клиента сверяются с маршрутами API
     depends_on: *app-deps
     command: ["pytest", "-p", "no:cacheprovider", "-n", "auto"]
 

@@ -38,8 +38,12 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 | `GET,POST /sites`; `PATCH /sites/{id}` | `admin` | объекты |
 | `GET,POST /resources`; `PATCH /resources/{id}`; `PUT /resources/{id}/windows` | `admin` | ресурсы и окна |
 | `POST,DELETE /employees/{id}/clearances/{site_id}` | `admin` | допуски; ответ `POST` несёт `restored_seats` — сколько будущих мест, открытых отзывом и ещё свободных, вернулись сотруднику (ADR 0019) |
+| `PATCH /employees/{id}` со `status=dismissed` | `admin` | увольнение: открывает будущие места (I17) и снимает все действующие допуски сотрудника; выдача допуска уволенному отвечает `DOMAIN_VALIDATION` (ADR 0023) |
 | `GET,POST /schedule-templates`; `PATCH /schedule-templates/{id}` | `admin` | шаблоны |
 | `GET,POST /schedule-assignments`; `PATCH /schedule-assignments/{id}` | `admin` | назначения графика (`valid_to`) |
+| `GET /shift-windows` | `admin` | каталог активных окон организации для конструктора графика (ADR 0024): `window_id`, `resource_id`, `resource_name`, `site_name`, `code`, `starts_local`, `duration_minutes`, `paid_minutes` |
+| `GET /schedule-assignments/{id}/plan?from&to` | `admin` | план назначения по дням (ADR 0024), период не больше 92 дней |
+| `PUT,DELETE /schedule-assignments/{id}/exceptions/{day}` | `admin` | правка одного дня и возврат его к циклу (ADR 0024) |
 | `GET /duties?from&to&team_id\|site_id`; `POST /duties/{id}/cancel` | `commander`, `admin`, `owner` | наряды команды |
 | `GET /seats/mine?from&to` | все с `is_schedulable` | свои места и места, от которых вызывающий отказался, пока они свободны (`absence`, ADR 0015) |
 | `GET /seats/open?from&to` | `guard`, `commander` | доска: открытые места, доступные вызывающему |
@@ -61,6 +65,35 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 Источник истины — OpenAPI-схема сервиса; начиная с И1 этот файл генерируется из неё. До этого ниже
 ручные контракты операций с местом: они несут семантику конкурентного доступа. Остальные эндпоинты
 получают полные контракты вместе с реализацией модуля.
+
+## План назначения графика
+
+`GET /schedule-assignments/{assignment_id}/plan?from=YYYY-MM-DD&to=YYYY-MM-DD` — что стоит у
+сотрудника по дням. Период ограничен периодом назначения и не может быть длиннее 92 дней
+(`DOMAIN_VALIDATION`). Массив в порядке дат, элемент:
+
+| Поле | Тип | Описание |
+|---|---|---|
+| `day` | date | дата в зоне объекта |
+| `window_code` | string\|null | код окна; `null` — выходной |
+| `source` | `cycle`\|`exception` | из цикла шаблона или из правки дня |
+| `starts_at`, `ends_at` | datetime\|null | границы смены в UTC; `null` в выходной |
+| `duty_id`, `seat_id` | uuid\|null | наряд и место сотрудника, если они уже созданы |
+| `seat_status` | enum\|null | статус этого места |
+| `comment` | string\|null | комментарий правки |
+
+`PUT /schedule-assignments/{assignment_id}/exceptions/{day}` — тело `{"window_code": "N"\|null,
+"comment": "текст"\|null}`; `null` в `window_code` означает выходной. `DELETE` того же адреса
+возвращает день к циклу. День должен быть не раньше сегодняшнего и внутри периода назначения,
+код окна — среди действующих окон ресурса; иначе `DOMAIN_VALIDATION`, отсутствие правки на
+`DELETE` — `NOT_FOUND`. Ответ обеих операций:
+
+| Поле | Тип | Описание |
+|---|---|---|
+| `day` | date | день правки |
+| `window_code` | string\|null | что теперь стоит на этот день |
+| `duties_created`, `seats_created` | int | наряд и место, созданные сразу же |
+| `released_seats` | int | места сотрудника, освобождённые правкой; по ним запускается поиск замены |
 
 ## Представление места
 
@@ -93,7 +126,8 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
     "actor_employee_id": null,
     "employee_name": null,
     "actor_name": null
-  }
+  },
+  "replaced_employee_name": "Иван Петров"
 }
 ```
 
@@ -107,7 +141,9 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 смена после отказа или невыхода; `false` — место не закрыто графиком. Интерфейс охранника показывает
 внеплановые смены отдельным разделом.
 
-Поле `absence` (объект или `null`) заполняется только в `GET /seats/mine`: отказ вызывающего от этого места
+Поле `replaced_employee_name` — кого заменяют на этом месте: последний сотрудник, отличный от текущего (у
+свободного места — последний вообще); `null`, если место никто не занимал или сотрудник вернулся сам; для
+охранника скрыто там же, где скрыт `employee_id`. Поле `absence` (объект или `null`) заполняется только в `GET /seats/mine`: отказ вызывающего от этого места
 (или его невыход, зафиксированный командиром), пока место свободно — `reason_code` (`sick`, `family`, `transport`,
 `other`), `comment` (string ≤ 500 или `null`), `reported_at` (UTC, ISO-8601). У такого места версия `open`,
 `searching` или `escalated` и `replacement = true`; вернуться на него — `POST /seats/{id}/book` с текущим

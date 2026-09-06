@@ -53,10 +53,11 @@ const POLICY: Spec[] = [
   { key: "overtime_cap_minutes", label: "Переработка в год, минут", kind: "int", min: 0, max: 14400, step: 60 },
 ];
 
-function Editor({ path, specs, title }: { path: string; specs: Spec[]; title: string }) {
+// Путь API стоит строкой в самом вызове, а не приезжает пропом: иначе сторож контракта его не видит (I23).
+function Editor({ name, load, saveChanges, specs, title }: { name: string; load: () => Promise<Settings>; saveChanges: (body: Settings) => Promise<unknown>; specs: Spec[]; title: string }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const data = useQuery({ queryKey: [path], queryFn: () => api.get<Settings>(path) });
+  const data = useQuery({ queryKey: [name], queryFn: load });
   const [draft, setDraft] = useState<Settings | null>(null);
   useEffect(() => { if (data.data) setDraft(data.data); }, [data.data]);
   const changed = useMemo(() => {
@@ -67,8 +68,8 @@ function Editor({ path, specs, title }: { path: string; specs: Spec[]; title: st
   }, [draft, data.data, specs]);
   const dirty = Object.keys(changed).length > 0;
   const save = useMutation({
-    mutationFn: () => api.put(path, changed),
-    onSuccess: () => { toast("ok", "Сохранено"); queryClient.invalidateQueries({ queryKey: [path] }); },
+    mutationFn: () => saveChanges(changed),
+    onSuccess: () => { toast("ok", "Сохранено"); queryClient.invalidateQueries({ queryKey: [name] }); },
     onError: (e: ApiError) => toast("bad", e.message),
   });
   const set = (key: string, value: unknown) => setDraft({ ...(draft ?? {}), [key]: value });
@@ -125,8 +126,20 @@ export default function SettingsPage() {
     <>
       <h1>Настройки организации</h1>
       <div className="grid two">
-        <Editor path="/settings" specs={SETTINGS} title="Сроки и этапы" />
-        <Editor path="/settings/policy" specs={POLICY} title="Трудовые правила" />
+        <Editor
+          name="settings"
+          load={() => api.get<Settings>("/organization/settings")}
+          saveChanges={(body) => api.put("/organization/settings", body)}
+          specs={SETTINGS}
+          title="Сроки и этапы"
+        />
+        <Editor
+          name="labor-policy"
+          load={() => api.get<Settings>("/organization/labor-policy")}
+          saveChanges={(body) => api.put("/organization/labor-policy", body)}
+          specs={POLICY}
+          title="Трудовые правила"
+        />
       </div>
     </>
   );

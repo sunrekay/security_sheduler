@@ -112,6 +112,7 @@ export interface Seat {
   version: Version;
   replacement: boolean;
   absence: { reason_code: string; comment: string | null; reported_at: string } | null; // только в GET /seats/mine: отказ вызывающего, пока место свободно (ADR 0015)
+  replaced_employee_name: string | null; // кого заменяют на этом месте; null — никого или сотрудник вернулся сам
   history?: Version[];
 }
 

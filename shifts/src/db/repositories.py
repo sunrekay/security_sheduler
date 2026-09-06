@@ -221,6 +221,21 @@ class ShiftWindowRepository(BaseRepository[m.ShiftWindow, dto.CreateShiftWindowD
         stmt = select(m.ShiftWindow).where(m.ShiftWindow.resource_id == resource_id, m.ShiftWindow.is_active.is_(True))
         return list((await self._session.execute(stmt.order_by(m.ShiftWindow.code))).scalars().all())
 
+    async def catalog(self, organization_id: UUID) -> list[tuple[m.ShiftWindow, str, str]]:
+        """Активные окна организации с именами ресурса и объекта — каталог для конструктора графика (ADR 0024)."""
+        stmt = (
+            select(m.ShiftWindow, m.Resource.name, m.Site.name)
+            .join(m.Resource, m.Resource.id == m.ShiftWindow.resource_id)
+            .join(m.Site, m.Site.id == m.Resource.site_id)
+            .where(
+                m.ShiftWindow.organization_id == organization_id,
+                m.ShiftWindow.is_active.is_(True),
+                m.Resource.is_active.is_(True),
+            )
+            .order_by(m.Site.name, m.Resource.name, m.ShiftWindow.code)
+        )
+        return [(row[0], row[1], row[2]) for row in (await self._session.execute(stmt)).all()]
+
 
 class ClearanceRepository(BaseRepository[m.Clearance, dto.CreateClearanceDTO, dto.UpdateClearanceDTO]):
     model = m.Clearance
@@ -266,6 +281,28 @@ class ScheduleAssignmentRepository(
     async def list_by_org(self, organization_id: UUID) -> list[m.ScheduleAssignment]:
         stmt = select(m.ScheduleAssignment).where(m.ScheduleAssignment.organization_id == organization_id)
         return list((await self._session.execute(stmt.order_by(m.ScheduleAssignment.created_at))).scalars().all())
+
+
+class ScheduleExceptionRepository(
+    BaseRepository[m.ScheduleException, dto.CreateScheduleExceptionDTO, dto.UpdateScheduleExceptionDTO]
+):
+    model = m.ScheduleException
+
+    async def find_day(self, assignment_id: UUID, day: date) -> m.ScheduleException | None:
+        stmt = select(m.ScheduleException).where(
+            m.ScheduleException.assignment_id == assignment_id, m.ScheduleException.day == day
+        )
+        return (await self._session.execute(stmt)).scalars().first()
+
+    async def in_range(self, assignment_ids: list[UUID], start: date, end: date) -> list[m.ScheduleException]:
+        if not assignment_ids:
+            return []
+        stmt = select(m.ScheduleException).where(
+            m.ScheduleException.assignment_id.in_(assignment_ids),
+            m.ScheduleException.day >= start,
+            m.ScheduleException.day <= end,
+        )
+        return list((await self._session.execute(stmt.order_by(m.ScheduleException.day))).scalars().all())
 
 
 class DutyRepository(BaseRepository[m.Duty, dto.CreateDutyDTO, dto.UpdateDutyDTO]):
@@ -421,6 +458,21 @@ class SeatVersionRepository(BaseRepository[m.SeatVersion, dto.CreateSeatVersionD
         stmt = (
             select(m.SeatVersion.seat_id, m.SeatVersion.employee_id)
             .where(m.SeatVersion.seat_id.in_(seat_ids), m.SeatVersion.employee_id.is_not(None))
+            .order_by(m.SeatVersion.seat_id, m.SeatVersion.version_no.desc())
+            .distinct(m.SeatVersion.seat_id)
+        )
+        return {row[0]: row[1] for row in (await self._session.execute(stmt)).all()}
+
+    async def prior_employee_of(self, seat_ids: set[UUID]) -> dict[UUID, UUID]:
+        """Кого заменяют: последний сотрудник места, отличный от текущего (у свободного места — последний вообще)."""
+        stmt = (
+            select(m.SeatVersion.seat_id, m.SeatVersion.employee_id)
+            .join(m.Seat, m.Seat.id == m.SeatVersion.seat_id)
+            .where(
+                m.SeatVersion.seat_id.in_(seat_ids),
+                m.SeatVersion.employee_id.is_not(None),
+                or_(m.Seat.current_employee_id.is_(None), m.SeatVersion.employee_id != m.Seat.current_employee_id),
+            )
             .order_by(m.SeatVersion.seat_id, m.SeatVersion.version_no.desc())
             .distinct(m.SeatVersion.seat_id)
         )

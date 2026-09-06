@@ -37,6 +37,7 @@ label { display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); font-weig
 .grid { display: grid; gap: 10px; }
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
 form.grid { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; }
+form.grid > strong, form.grid > .full { grid-column: 1 / -1; }  /* заголовок формы — на всю строку, а не в первую колонку */
 
 /* --- оболочка */
 .shell { min-height: 100vh; display: flex; flex-direction: column; }
@@ -55,7 +56,7 @@ nav.tabs a.active { background: var(--ink); color: var(--bg); }
 main { padding: calc(10px + env(safe-area-inset-top, 0px)) 16px calc(var(--tabbar) + var(--safe-b) + 24px); max-width: 1100px; margin: 0 auto; width: 100%; flex: 1; }
 
 /* нижняя панель разделов: одна на все кабинеты */
-nav.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; padding: 6px 8px calc(6px + var(--safe-b)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
+nav.tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-template-columns: repeat(var(--cols, 4), 1fr); padding: 6px 8px calc(6px + var(--safe-b)); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-top: 1px solid var(--line); }
 @media (min-width: 561px) { nav.tabbar { max-width: 560px; margin: 0 auto; border-radius: 22px 22px 0 0; border: 1px solid var(--line); border-bottom: 0; } nav.tabbar.wide { max-width: 1100px; } nav.tabbar.wide a span, nav.tabbar.wide button.more span { font-size: 12px; } }
 nav.tabbar a, nav.tabbar button.more { display: grid; justify-items: center; align-content: start; gap: 3px; padding: 6px 2px; border-radius: 14px; color: var(--muted); font-size: 11px; font-weight: 600; position: relative; background: transparent; min-height: 0; text-align: center; line-height: 1.15; min-width: 0; transition: transform .08s ease, color .15s ease; }
 nav.tabbar a span, nav.tabbar button.more span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -67,7 +68,7 @@ nav.tabbar a svg, nav.tabbar button.more svg { width: 24px; height: 24px; }
 nav.tabbar a.active, nav.tabbar button.more.active { color: var(--brand); }
 nav.tabbar a.active::before, nav.tabbar button.more.active::before { content: ""; position: absolute; inset: 2px 6px; border-radius: 14px; background: var(--brand-soft); z-index: -1; }
 nav.tabbar .dot { position: absolute; top: 4px; right: calc(50% - 16px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--bad); color: #fff; font-size: 11px; line-height: 18px; text-align: center; }
-@media (max-width: 699px) { nav.tabbar a.extra { display: none; } nav.tabbar { grid-template-columns: repeat(5, 1fr) !important; } }
+@media (max-width: 699px) { nav.tabbar a.extra { display: none; } nav.tabbar { grid-template-columns: repeat(var(--cols-narrow, 5), 1fr); } }
 @media (min-width: 700px) { nav.tabbar button.more { display: none; } }
 .sheet-link { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); color: var(--ink); font-weight: 600; }
 .sheet-link.active { background: var(--brand-soft); color: var(--brand); }
@@ -321,7 +322,31 @@ nav.tabbar.placeholder { background: var(--surface); }
 .card.summary .facts-grid > div { display: grid; gap: 2px; }
 .card.summary strong.bad { color: var(--bad); }
 .badges { margin-top: 6px; gap: 6px; }
-.assignable .person-row { width: 100%; display: grid; justify-items: start; gap: 4px; text-align: left; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 6px; font-weight: 600; }
-.assignable .person-row.active { border-color: var(--brand); background: var(--brand-soft); }
-.assignable .person-row:disabled { opacity: .55; }
-.assignable .person-row .row { gap: 6px; }
+.person-row { width: 100%; display: grid; justify-items: start; gap: 4px; text-align: left; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 6px; font-weight: 600; }
+.person-row.active { border-color: var(--brand); background: var(--brand-soft); }
+.person-row:disabled { opacity: .55; }
+.person-row .row { gap: 6px; }
+.card.who { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }  /* кто на смене и кого заменяет */
+.card.who > div { display: grid; gap: 2px; }
+.card.who strong { font-size: 16px; }
+@media (max-width: 359px) { .card.who { grid-template-columns: 1fr; } }
+
+/* Конструктор графика (ADR 0024): цикл плашками, предпросмотр по датам, календарь назначения. */
+.card.builder { display: grid; gap: 10px; }
+.row.wrap { flex-wrap: wrap; }
+.cycle { display: flex; flex-wrap: wrap; gap: 6px; }
+.cycle .slot { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 46px; min-height: 46px; padding: 6px 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--brand-soft); color: var(--ink); font-weight: 700; }
+.cycle .slot .n { font-size: 10px; color: var(--ink-2); font-weight: 600; }
+.cycle .slot .v { font-size: 15px; line-height: 1; }
+.cycle .slot.off { background: var(--surface); color: var(--ink-2); }
+.cycle .slot.active { outline: 2px solid var(--brand); outline-offset: 1px; }
+.preview { display: grid; gap: 4px; }
+.preview .strip { display: flex; gap: 4px; overflow-x: auto; padding-bottom: 4px; }
+.preview .cell { flex: none; display: grid; justify-items: center; min-width: 36px; padding: 5px 3px; border-radius: 10px; background: var(--brand-soft); font-size: 11px; line-height: 1.3; }
+.preview .cell.off { background: var(--surface); color: var(--ink-2); }
+.preview .cell .wd { color: var(--ink-2); }
+.preview .cell .dd, .preview .cell .v { font-weight: 700; }
+.card.assignment { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.cal-day .facts .code { font-weight: 800; font-size: 12px; }
+.cal-day.selected .facts .code { color: var(--bg); }
+@media (max-width: 600px) { .card.assignment { display: grid; } .card.assignment .row { justify-content: space-between; } }
