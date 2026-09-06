@@ -4,7 +4,7 @@ COMPOSE_TLS = $(COMPOSE) -f docker-compose.tls.yaml
 COMPOSE_DEV = $(COMPOSE) -f docker-compose.dev.yaml
 COMPOSE_ALL = $(COMPOSE) -f docker-compose.tls.yaml -f docker-compose.dev.yaml --profile test --profile tools  # все файлы: down/clean видят каждый сервис и том
 
-.PHONY: help dev prod cert cert-renew up stack-up stack-up-tls dev-up dev-seed dev-logs dev-down build test test-shifts test-sched-services lint e2e migrate tools logs down clean
+.PHONY: env-init help dev prod cert cert-renew up stack-up stack-up-tls dev-up dev-seed dev-logs dev-down build test test-shifts test-sched-services lint e2e migrate tools logs down clean
 
 .DEFAULT_GOAL := help
 
@@ -13,6 +13,9 @@ help: ## список команд
 
 dev: ## всё одной командой: .env, образы, периферия, миграции, dev-режим, демо-данные, адреса и логины
 	./scripts/dev-start.sh
+
+env-init: ## .env для сервера: make env-init DOMAIN=scheduler.example.ru EMAIL=you@example.ru (домен, почта, случайные секреты)
+	./scripts/env-init.sh "$(DOMAIN)" "$(EMAIL)"
 
 prod: ## сервер с доменом одной командой: проверка .env, PKI, сертификат Let's Encrypt, образы, стек за edge
 	./scripts/prod-start.sh

@@ -59,11 +59,13 @@ make dev-seed                 # демо-организация на стенд�
 `make dev` — только для разработки: без TLS, без edge, порты 5174 и 8000. На сервере нужен прод-режим:
 
 ```bash
-cp .env.example .env          # настоящие пароли и секреты; PUBLIC_ORIGIN=https://scheduler.example.ru; LETSENCRYPT_EMAIL
+make env-init DOMAIN=scheduler.example.ru EMAIL=you@example.ru   # .env: домен, почта Let's Encrypt, случайные секреты
 make prod                     # PKI для mTLS, сертификат Let's Encrypt, образы, периферия, миграции, стек за edge на 80/443
 ```
 
-DNS домена должен указывать на сервер, порты 80 и 443 — свободны. `make prod` повторяем при обновлении кода;
+DNS домена должен указывать на сервер, порты 80 и 443 — свободны. Если стенд уже запускался через `make dev`
+со слабыми паролями из шаблона, сначала `make clean`: тома создавались со старыми секретами. `make prod` повторяем
+при обновлении кода (`git pull && make prod`);
 продление сертификата — `make cert-renew` в cron сервера раз в сутки. Первую организацию и владельца создаёт
 `provision_organization` (команду печатает `make prod`), либо `SEED_DEMO=yes` в `.env` сажает демо-данные.
 Снаружи открыт только edge: приложение по `https://<домен>`, Keycloak по `https://<домен>/auth`.
