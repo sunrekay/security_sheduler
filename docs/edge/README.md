@@ -28,7 +28,7 @@ prod-scope-python (perimeter); Keycloak публикуется отдельны�
 
 ## Локально
 
-TLS выключен (`SCHED_TLS_ENABLED=false`), edge поднимается TLS-оверлеем `docker-compose-local.tls.yaml`
-с dev-PKI из `scripts/` (`make rag-up-tls`): снаружи открыт только `https://localhost` (edge) и Keycloak
+TLS выключен (`SCHED_TLS_ENABLED=false`), edge поднимается TLS-оверлеем `docker-compose.tls.yaml`
+с dev-PKI из `scripts/` (`make stack-up-tls`): снаружи открыт только `https://localhost` (edge) и Keycloak
 `http://localhost:8180`; порты `web` и `shifts-api` в оверлее закрыты. Сертификат dev-CA браузеру не известен —
 предупреждение о самоподписанном сертификате в dev ожидаемо. Без оверлея браузер ходит на `web` и `shifts-api` напрямую.

@@ -44,7 +44,7 @@ Pytest-playwright против живого стека: командир фик�
 ## Покрытие
 
 `fail_under = 100`, `branch = true`; каждый `omit` и `pragma: no cover` — с причиной. Тесты гоняются в
-контейнере `shifts_tests` (`profiles: ["test"]`) против реальных PostgreSQL и Redis; схема накатывается
+контейнере `shifts-tests` (`profiles: ["test"]`) против реальных PostgreSQL и Redis; схема накатывается
 миграциями Alembic, одна БД на воркер xdist, изоляция между тестами — `TRUNCATE`.
 
 Async-особенности трассировки coverage (py312, `branch = true`): `return` после `await` внутри

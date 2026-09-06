@@ -1,7 +1,7 @@
-# Секреты и локальное окружение — только шаблон .env.blank в репозитории
+# Секреты и локальное окружение — только шаблон .env.example в репозитории
 .env
 .env.*
-!.env.blank
+!.env.example
 web/.env
 web/.env.*
 !web/.env.example

@@ -1,49 +1,70 @@
-# Единая точка запуска стека. Все проверки — в контейнерах, окружение идентично проду.
-COMPOSE       = docker compose --env-file .env -f docker-compose-local.yaml
-COMPOSE_TLS   = $(COMPOSE) -f docker-compose-local.tls.yaml
+# Единая точка запуска стека (стандарт prod-scope-python, repo-structure.md). Все проверки — в контейнерах.
+COMPOSE     = docker compose --env-file .env -f docker-compose.yaml
+COMPOSE_TLS = $(COMPOSE) -f docker-compose.tls.yaml
+COMPOSE_DEV = $(COMPOSE) -f docker-compose.dev.yaml
 
-.PHONY: up rag-up rag-up-tls down clean build test test-shifts test-lib lint tools migrate logs
+.PHONY: help dev up stack-up stack-up-tls dev-up dev-seed dev-logs dev-down build test test-shifts test-sched-services lint e2e migrate tools logs down clean
 
-up: ## периферия + миграции
-	$(COMPOSE) up -d postgres redis keycloak mailpit
+.DEFAULT_GOAL := help
+
+help: ## список команд
+	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /\t/' | sort | column -t -s $$'\t'
+
+dev: ## всё одной командой: .env, образы, периферия, миграции, dev-режим, демо-данные, адреса и логины
+	./scripts/dev-start.sh
+
+up: ## только периферия + миграции
+	$(COMPOSE) up -d --wait postgres redis keycloak mailpit
 	$(COMPOSE) run --rm shifts-migrate
 
-rag-up: up ## весь стек
+stack-up: up ## весь стек: api :8000, worker, cron, web :8080
 	$(COMPOSE) up -d shifts-api shifts-worker shifts-cron web
 
-rag-up-tls: ## весь стек с TLS-оверлеем и edge-nginx
+stack-up-tls: ## весь стек с TLS-оверлеем: снаружи только edge-nginx https://localhost
 	./scripts/gen-dev-pki.sh
-	$(COMPOSE_TLS) up -d
+	$(COMPOSE_TLS) up -d --remove-orphans
 
-build:
-	$(COMPOSE) build
+dev-up: up ## dev-режим: исходники смонтированы, перезапуск при правке, web — Vite :5174 (edge не участвует)
+	$(COMPOSE_DEV) up -d --remove-orphans shifts-api shifts-worker shifts-cron web
 
-test: test-lib test-shifts
+dev-seed: ## демо-организация на стенде: demo.* / demo2026
+	$(COMPOSE_DEV) run --rm -T shifts-cron python -m src.cron.run seed_demo --slug demo --name Демо --demo-password demo2026
 
-test-lib: ## тесты библиотеки в контейнере
-	$(COMPOSE) --profile test run --rm sched_services_tests
+dev-logs: ## логи dev-контейнеров
+	$(COMPOSE_DEV) logs -f --tail 100 shifts-api shifts-worker shifts-cron web
+
+dev-down: ## остановить dev-контейнеры приложения, периферия остаётся
+	$(COMPOSE_DEV) stop shifts-api shifts-worker shifts-cron web
+
+build: ## собрать образы сервисов и тестов
+	$(COMPOSE) --profile test build
+
+test: test-sched-services test-shifts ## все тесты в контейнерах
+
+test-sched-services: ## тесты библиотеки в контейнере
+	$(COMPOSE) --profile test run --rm sched-services-tests
 
 test-shifts: ## тесты сервиса в контейнере
-	$(COMPOSE) --profile test run --rm shifts_tests
+	$(COMPOSE) --profile test run --rm shifts-tests
+
+lint: ## ruff + mypy в контейнерах
+	$(COMPOSE) --profile test run --rm shifts-tests sh -c "ruff check . && ruff format --check . && mypy src"
+	$(COMPOSE) --profile test run --rm sched-services-tests sh -c "ruff check . && ruff format --check . && mypy sched_services"
 
 e2e: ## e2e веб-клиента против живого стека (E2E_BASE_URL, E2E_USERNAME, E2E_PASSWORD)
 	cd web/e2e && uv run --extra '' playwright install chromium && uv run pytest
 
-lint: ## ruff + mypy в контейнере
-	$(COMPOSE) --profile test run --rm shifts_tests sh -c "ruff check . && ruff format --check . && mypy src"
-	$(COMPOSE) --profile test run --rm sched_services_tests sh -c "ruff check . && ruff format --check . && mypy sched_services"
-
-migrate:
+migrate: ## миграции Alembic
 	$(COMPOSE) run --rm shifts-migrate
 
-tools: ## Prometheus + Grafana
+tools: ## Prometheus :9090 + Grafana :3000
 	$(COMPOSE) --profile tools up -d prometheus grafana
 
-logs:
-	$(COMPOSE) logs -f --tail=200
+logs: ## логи всего стека
+	$(COMPOSE) logs -f --tail 100
 
-down:
-	$(COMPOSE) --profile test --profile tools down
+down: ## остановить стек
+	$(COMPOSE_TLS) --profile test --profile tools down --remove-orphans
 
-clean: ## с томами
-	$(COMPOSE) --profile test --profile tools down -v --remove-orphans
+clean: ## остановить стек и удалить тома (данные!)
+	$(COMPOSE_TLS) --profile test --profile tools down -v --remove-orphans

@@ -15,27 +15,42 @@
 
 ## Быстрый старт
 
-Нужны Docker с Compose v2 и `make`. Секреты — только в `.env`, шаблон — `.env.blank`.
+Нужны Docker с Compose v2 и `make`. Секреты — только в `.env`, шаблон — `.env.example`.
+
+Самый короткий путь — одна команда, она сама создаст `.env` из шаблона, соберёт образы, поднимет
+периферию, накатит миграции, запустит приложение в dev-режиме, посадит демо-организацию и напечатает адреса
+и логины:
 
 ```bash
-cp .env.blank .env            # заполнить пароли PostgreSQL/Redis и секреты клиентов Keycloak
+make dev
+```
+
+По шагам:
+
+```bash
+cp .env.example .env          # заполнить пароли PostgreSQL/Redis и секреты клиентов Keycloak
 make up                       # PostgreSQL, Redis, Keycloak (realm shifts из deploy/keycloak), Mailpit, миграции
-make rag-up                   # shifts-api :8000, shifts-worker, shifts-cron, web :8080
-docker compose --env-file .env -f docker-compose-local.yaml run --rm shifts-cron \
+make stack-up                 # shifts-api :8000, shifts-worker, shifts-cron, web :8080
+docker compose --env-file .env -f docker-compose.yaml run --rm shifts-cron \
   python -m src.cron.run provision_organization --slug zarya --name "Заря" --owner-login owner --owner-password 'Zarya2026'  # организация и владелец
-docker compose --env-file .env -f docker-compose-local.yaml run --rm shifts-cron \
+docker compose --env-file .env -f docker-compose.yaml run --rm shifts-cron \
   python -m src.cron.run seed_demo --slug demo --name "Демо"   # только стенд: роли, пост, график, наряды; пароль всех логинов demo2026
 make test                     # тесты библиотеки и сервиса в контейнерах, fail_under = 100
 make lint                     # ruff + mypy в контейнерах
 make e2e                      # e2e веб-клиента против живого стека (E2E_USERNAME/E2E_PASSWORD)
 make tools                    # Prometheus :9090 и Grafana :3000 с дашбордом shifts
+make dev-up                   # разработка: исходники смонтированы, api/worker перезапускаются сами, web — Vite :5174
+make dev-seed                 # демо-организация на стенде (demo.* / demo2026)
 ```
 
 Адреса по умолчанию: web `http://localhost:8080`, API `http://localhost:8000/api/v1`, Keycloak
 `http://localhost:8180` (realm `shifts`, клиент `web`), Mailpit `http://localhost:8025`. Первый вход
 владельца — логином из stdout `provision_organization` (пароль показывается один раз, при входе Keycloak ничего не спрашивает сверх логина и пароля); далее логины
-сотрудникам выдаёт администратор в интерфейсе. Без Docker-образов процессы `shifts` запускаются на хосте:
-`scripts/dev-api.sh`, `scripts/dev-worker.sh`, `scripts/dev-cron.sh <job>` (окружение — `scripts/dev-env.sh`). TLS/mTLS-оверлей и edge-nginx — `make rag-up-tls`
+сотрудникам выдаёт администратор в интерфейсе. Режим разработки — `make dev-up` (оверлей `docker-compose.dev.yaml`): те же образы, исходники `shifts`,
+`sched_services` и `web` смонтированы, API и воркер перезапускаются при правке кода, `web` — Vite dev-сервер с HMR на
+`http://localhost:5174`; `make dev-logs`, `make dev-down`. Режимы `dev-up` и `stack-up-tls` взаимоисключающие. Без Docker
+процессы `shifts` запускаются на хосте: `scripts/dev-api.sh`, `scripts/dev-worker.sh`, `scripts/dev-cron.sh <job>`
+(окружение — `scripts/dev-env.sh`). TLS/mTLS-оверлей и edge-nginx — `make stack-up-tls`
 ([docs/edge/README.md](docs/edge/README.md)). Локальная разработка без контейнеров описана в
 [shifts/README.md](shifts/README.md) и [web/README.md](web/README.md).
 

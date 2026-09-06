@@ -1,4 +1,4 @@
-# Весь стек локально. TLS выключен; включается оверлеем docker-compose-local.tls.yaml.
+# Весь стек. TLS выключен; включается оверлеем docker-compose.tls.yaml, dev-режим — docker-compose.dev.yaml.-local.tls.yaml.
 x-lib-mount: &lib-mount ./sched_services/sched_services:/data/sched_services/sched_services:ro
 x-app-env: &app-env
   SCHED_ENV: ${SCHED_ENV:-dev}
@@ -132,7 +132,7 @@ services:
     ports: ["8080:80"]
     depends_on: [shifts-api]
 
-  shifts_tests:
+  shifts-tests:
     profiles: ["test"]
     build: { context: ./shifts, dockerfile: deploy/Dockerfile, target: test }
     environment:
@@ -146,7 +146,7 @@ services:
     depends_on: *app-deps
     command: ["pytest", "-p", "no:cacheprovider", "-n", "auto"]
 
-  sched_services_tests:
+  sched-services-tests:
     profiles: ["test"]
     build: { context: ./sched_services, dockerfile: Dockerfile }
     environment:
