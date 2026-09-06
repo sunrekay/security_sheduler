@@ -1,80 +1,121 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../lib/api";
+import { api, type ApiError } from "../lib/api";
+import { useToast } from "../lib/toast";
 import { ErrorText } from "../lib/ui";
 
+// Форма настроек генерируется из контракта (ADR 0020): имена, типы и границы полей — как в SettingsPatch и PolicyPatch.
 type Settings = Record<string, unknown>;
+type Spec = (
+  | { key: string; label: string; kind: "int"; min: number; max: number; step?: number; hint?: string }
+  | { key: string; label: string; kind: "time" }
+  | { key: string; label: string; kind: "bool" }
+  | { key: string; label: string; kind: "enum"; options: [string, string][] }
+) & { when?: (draft: Settings) => boolean; note?: string };
 
-const SETTINGS_FIELDS: [string, string][] = [
-  ["planning_horizon_days", "Горизонт планирования, дни"],
-  ["search_lead_hours", "Открывать поиск за, ч"],
-  ["confirmation_lead_hours", "Запрос подтверждения за, ч"],
-  ["confirmation_retry_hours", "Повтор запроса подтверждения, ч"],
-  ["confirmation_deadline_hours", "Дедлайн подтверждения, ч"],
-  ["board_stage_hours", "Этап доски, ч"],
-  ["messenger_stage_hours", "Этап мессенджера, ч (B-3)"],
-  ["voice_stage_hours", "Этап обзвона, ч (B-4)"],
-  ["urgent_threshold_hours", "Порог срочности, ч"],
-  ["quiet_hours_from", "Тихие часы с"],
-  ["quiet_hours_to", "Тихие часы по"],
-  ["auto_complete_after_hours", "Автозавершение выхода через, ч"],
+const withMessenger = (d: Settings) => d.search_mode !== "board_only"; // каналы подключаются позже: поля не показываем
+const withVoice = (d: Settings) => d.search_mode === "full";
+
+const MODES: [string, string][] = [["block", "блокировать"], ["warn", "предупреждать"], ["off", "выключено"]];
+const SETTINGS: Spec[] = [
+  { key: "planning_horizon_days", label: "Горизонт планирования, дней", kind: "int", min: 7, max: 90 },
+  { key: "confirmation_enabled", label: "Спрашивать подтверждение перед сменой", kind: "bool" },
+  { key: "confirmation_lead_hours", label: "Запрос подтверждения за, часов", kind: "int", min: 2, max: 72 },
+  { key: "confirmation_retry_hours", label: "Повтор запроса через, часов", kind: "int", min: 1, max: 24 },
+  { key: "confirmation_max_attempts", label: "Попыток подтверждения", kind: "int", min: 1, max: 5 },
+  { key: "confirmation_deadline_hours", label: "Дедлайн подтверждения за, часов", kind: "int", min: 1, max: 48 },
+  { key: "unconfirmed_action", label: "Если не подтвердил", kind: "enum", options: [["notify_commander", "сообщить командиру"], ["open_seat", "открыть место"]] },
+  { key: "auto_search_enabled", label: "Открывать поиск замены автоматически", kind: "bool" },
+  { key: "search_mode", label: "Режим поиска", kind: "enum", options: [["board_only", "письменное оповещение"], ["messenger", "мессенджер (подключается позже)"], ["full", "мессенджер и обзвон (подключаются позже)"]], note: "Мессенджеры и обзвон подключаются позже; их настройки появятся после включения режима." },
+  { key: "search_horizon_hours", label: "Открывать поиск за, часов", kind: "int", min: 6, max: 336 },
+  { key: "urgent_lead_hours", label: "Срочный режим, если до смены меньше, часов", kind: "int", min: 1, max: 24 },
+  { key: "escalate_before_hours", label: "Эскалация командиру за, часов", kind: "int", min: 1, max: 24 },
+  { key: "quiet_hours_start", label: "Тихие часы с", kind: "time" },
+  { key: "quiet_hours_end", label: "Тихие часы по", kind: "time" },
+  { key: "attendance_auto_complete_hours", label: "Автозавершение смены через, часов", kind: "int", min: 1, max: 168, hint: "пусто — не завершать автоматически" },
+  { key: "messenger_wait_minutes", label: "Ждать ответ в мессенджере, минут", kind: "int", min: 1, max: 180, when: withMessenger },
+  { key: "voice_ring_seconds", label: "Длительность звонка, секунд", kind: "int", min: 15, max: 60, when: withVoice },
+  { key: "voice_attempts_per_candidate", label: "Попыток дозвона", kind: "int", min: 1, max: 3, when: withVoice },
+  { key: "voice_retry_minutes", label: "Повтор звонка через, минут", kind: "int", min: 1, max: 120, when: withVoice },
+  { key: "voice_parallel_calls", label: "Параллельных звонков", kind: "int", min: 1, max: 5, when: withVoice },
+  { key: "urgent_parallel_calls", label: "Параллельных звонков в срочном режиме", kind: "int", min: 1, max: 5, when: withVoice },
 ];
-const POLICY_FIELDS: [string, string][] = [
-  ["adjacent_mode", "Смежные смены"],
-  ["rest_mode", "Междусменный отдых"],
-  ["min_rest_hours", "Минимум отдыха, ч"],
-  ["weekly_rest_mode", "Еженедельный отдых"],
-  ["weekly_rest_hours", "Еженедельный отдых, ч"],
-  ["period_norm_mode", "Норма периода"],
-  ["overtime_cap_mode", "Потолок переработки"],
-  ["overtime_cap_hours_year", "Переработка в год, ч"],
-  ["period_kind", "Учётный период"],
+const POLICY: Spec[] = [
+  { key: "accounting_period", label: "Учётный период", kind: "enum", options: [["month", "месяц"], ["quarter", "квартал"], ["year", "год"]] },
+  { key: "adjacent_mode", label: "Смежные смены", kind: "enum", options: MODES },
+  { key: "adjacent_gap_minutes", label: "Зазор между смежными сменами, минут", kind: "int", min: 0, max: 180, step: 5 },
+  { key: "rest_mode", label: "Междусменный отдых", kind: "enum", options: MODES },
+  { key: "min_rest_minutes", label: "Минимум отдыха, минут", kind: "int", min: 60, max: 1440, step: 30 },
+  { key: "weekly_rest_mode", label: "Еженедельный отдых", kind: "enum", options: MODES },
+  { key: "weekly_rest_minutes", label: "Еженедельный отдых, минут", kind: "int", min: 1440, max: 4320, step: 60 },
+  { key: "period_norm_mode", label: "Норма часов за период", kind: "enum", options: MODES },
+  { key: "overtime_cap_mode", label: "Потолок переработки", kind: "enum", options: MODES },
+  { key: "overtime_cap_minutes", label: "Переработка в год, минут", kind: "int", min: 0, max: 14400, step: 60 },
 ];
 
-function Editor({ path, fields, title }: { path: string; fields: [string, string][]; title: string }) {
+function Editor({ path, specs, title }: { path: string; specs: Spec[]; title: string }) {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const data = useQuery({ queryKey: [path], queryFn: () => api.get<Settings>(path) });
-  const [draft, setDraft] = useState<Settings>({});
+  const [draft, setDraft] = useState<Settings | null>(null);
   useEffect(() => { if (data.data) setDraft(data.data); }, [data.data]);
+  const changed = useMemo(() => {
+    if (!draft || !data.data) return {};
+    const body: Settings = {};
+    for (const s of specs) if (draft[s.key] !== data.data[s.key]) body[s.key] = draft[s.key];
+    return body;
+  }, [draft, data.data, specs]);
+  const dirty = Object.keys(changed).length > 0;
   const save = useMutation({
-    mutationFn: () => {
-      const body: Settings = {};
-      for (const [key] of fields) if (draft[key] !== data.data?.[key]) body[key] = draft[key];
-      return api.put(path, body);
-    },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: [path] }),
+    mutationFn: () => api.put(path, changed),
+    onSuccess: () => { toast("ok", "Сохранено"); queryClient.invalidateQueries({ queryKey: [path] }); },
+    onError: (e: ApiError) => toast("bad", e.message),
   });
+  const set = (key: string, value: unknown) => setDraft({ ...(draft ?? {}), [key]: value });
+  if (!draft) return <div className="card"><strong>{title}</strong><p className="meta">{data.error ? "Не удалось загрузить настройки." : "Загружаем…"}</p><ErrorText error={data.error} /></div>;
   return (
-    <form className="card grid" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+    <form className="card grid" onSubmit={(e) => { e.preventDefault(); if (dirty) save.mutate(); }}>
       <strong>{title}</strong>
-      {fields.map(([key, label]) => {
-        const value = draft[key];
-        if (key.endsWith("_mode")) {
+      {specs.filter((s) => !s.when || s.when(draft)).map((s) => {
+        const value = draft[s.key];
+        if (s.kind === "bool") {
           return (
-            <label key={key}>{label}
-              <select value={String(value ?? "warn")} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}>
-                <option value="block">блокировать</option><option value="warn">предупреждать</option><option value="off">выключено</option>
-              </select>
+            <label key={s.key} className="check">
+              <input type="checkbox" checked={Boolean(value)} onChange={(e) => set(s.key, e.target.checked)} /> {s.label}
             </label>
           );
         }
-        if (key === "period_kind") {
+        if (s.kind === "enum") {
           return (
-            <label key={key}>{label}
-              <select value={String(value ?? "month")} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}>
-                <option value="month">месяц</option><option value="quarter">квартал</option><option value="year">год</option>
+            <label key={s.key}>{s.label}
+              <select value={String(value ?? s.options[0][0])} onChange={(e) => set(s.key, e.target.value)}>
+                {s.options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
               </select>
+              {s.note && <span className="meta">{s.note}</span>}
             </label>
           );
         }
-        if (typeof value === "number") {
-          return <label key={key}>{label}<input type="number" value={value} onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })} /></label>;
+        if (s.kind === "time") {
+          return <label key={s.key}>{s.label}<input type="time" value={String(value ?? "").slice(0, 5)} onChange={(e) => set(s.key, e.target.value ? `${e.target.value}:00` : null)} /></label>;
         }
-        return <label key={key}>{label}<input value={String(value ?? "")} onChange={(e) => setDraft({ ...draft, [key]: e.target.value })} /></label>;
+        return (
+          <label key={s.key}>{s.label}
+            <input
+              type="number"
+              inputMode="numeric"
+              min={s.min}
+              max={s.max}
+              step={s.step ?? 1}
+              placeholder={s.hint}
+              value={value === null || value === undefined ? "" : String(value)}
+              onChange={(e) => set(s.key, e.target.value === "" ? null : Number(e.target.value))}
+            />
+            {s.hint && <span className="meta">{s.hint}</span>}
+          </label>
+        );
       })}
-      <ErrorText error={data.error ?? save.error} />
-      <button type="submit" disabled={save.isPending}>Сохранить</button>
-      {save.isSuccess && <span className="meta">сохранено</span>}
+      <ErrorText error={data.error} />
+      <button type="submit" disabled={!dirty || save.isPending}>{dirty ? "Сохранить" : "Изменений нет"}</button>
     </form>
   );
 }
@@ -84,8 +125,8 @@ export default function SettingsPage() {
     <>
       <h1>Настройки организации</h1>
       <div className="grid two">
-        <Editor path="/settings" fields={SETTINGS_FIELDS} title="Сроки и этапы" />
-        <Editor path="/settings/policy" fields={POLICY_FIELDS} title="Трудовые правила" />
+        <Editor path="/settings" specs={SETTINGS} title="Сроки и этапы" />
+        <Editor path="/settings/policy" specs={POLICY} title="Трудовые правила" />
       </div>
     </>
   );

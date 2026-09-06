@@ -54,7 +54,8 @@ async def test_absence_opens_search_board_and_booking(world: World):
         flags = [c.in_team for c in ranked]
         assert ranked and flags[0] is True and flags == sorted(flags, reverse=True)  # члены команды раньше остальных
         excluded = next(c for c in candidates if c.employee_id == world.guards[0].id)
-        assert "F_OVERLAP" in excluded.excluded_by
+        assert "F_REPLACED" in excluded.excluded_by and "F_OVERLAP" not in excluded.excluded_by  # ADR 0018
+        assert world.commander.id not in {c.employee_id for c in candidates}  # ADR 0018: командира на выход не зовут
     async with world.uow() as uow:
         board = await world.container.staffing.board(
             uow, world.actor(world.guards[1]), start=FROZEN_NOW, end=FROZEN_NOW + timedelta(days=7)
@@ -72,6 +73,13 @@ async def test_absence_opens_search_board_and_booking(world: World):
         assert booked.version.status is e.SeatStatus.PLANNED
         refreshed = await uow.searches.get_by_id(search.id)
         assert refreshed.state is e.SearchState.FILLED and refreshed.close_reason is e.CloseReason.BOOKED
+    async with world.uow() as uow:  # ADR 0018: закрытый поиск знает, кто взял смену
+        filled = await world.container.outreach.list_searches(uow, commander, state=e.SearchState.FILLED, limit=10)
+        assert filled[0].assigned_employee_name == world.guards[1].full_name
+        first = filled[0]  # ADR 0020: счётчики и итерация
+        assert first.candidates_eligible + first.candidates_warned + first.candidates_excluded == first.candidates_total
+        assert first.candidates_excluded >= 1 and first.iteration == 1 and first.seat_status is e.SeatStatus.PLANNED
+        assert first.current_search_id is None
     await drain(world)
     async with world.uow() as uow:
         feed = await world.container.notifications.feed(uow, world.actor(world.guards[1]), unread_only=True, limit=50)
@@ -80,6 +88,23 @@ async def test_absence_opens_search_board_and_booking(world: World):
         assert due and due[0].available_at > FROZEN_NOW
         with pytest.raises(DomainValidationError):
             await world.container.notifications.feed(uow, world.actor(world.guards[1]), unread_only=True, limit=0)
+
+    async with world.uow() as uow:  # второй поиск по тому же месту: закрытый ведёт к текущему
+        version_no = (await uow.versions.history(seat.id))[-1].version_no
+        _, again = await world.container.staffing.decline(
+            uow,
+            world.actor(world.guards[1]),
+            seat.id,
+            base_version_no=version_no,
+            reason_code=e.ReasonCode.SICK,
+            comment=None,
+        )
+        assert again is not None
+        listed_all = await world.container.outreach.list_searches(uow, commander, state=None, limit=10)
+        by_id = {s.search_id: s for s in listed_all}
+        assert by_id[again.id].iteration == 2 and by_id[search.id].iteration == 1
+        assert by_id[search.id].current_search_id == again.id and by_id[search.id].seat_status is e.SeatStatus.SEARCHING
+        assert by_id[again.id].current_search_id is None
 
 
 async def test_confirmation_due_deadline_and_decline(world: World):
@@ -219,10 +244,16 @@ async def test_attendance_no_show_with_remainder_replacement(world: World):
         ]
         assert history[2].effective_from == FROZEN_NOW and history[2].reason_code is e.ReasonCode.NO_SHOW_REPLACEMENT
         search = await uow.searches.active_for_seat(seat.id)
-        assert search is not None and search.urgent is True and search.cutoff_at < FROZEN_NOW
-    await drain(world)  # search.opened → cutoff уже прошёл → немедленная эскалация
+        assert (
+            search is not None and search.urgent is True and search.cutoff_at > FROZEN_NOW
+        )  # ADR 0020: поиск идёт до конца смены
+    await drain(world)  # search.opened: срок в прошлом → поиск идёт до конца смены, командир предупреждён (ADR 0020)
     async with world.uow() as uow:
-        assert (await uow.seats.get_by_id(seat.id)).current_status is e.SeatStatus.ESCALATED
+        assert (await uow.seats.get_by_id(seat.id)).current_status is e.SeatStatus.SEARCHING
+        warned = await world.container.notifications.feed(uow, commander, unread_only=True, limit=50)
+        assert any(
+            n.kind is e.NotificationKind.ESCALATION and n.template_params.get("search_active") == "yes" for n in warned
+        )
         board = await world.container.staffing.board(
             uow, world.actor(world.guards[1]), start=FROZEN_NOW - timedelta(days=1), end=FROZEN_NOW + timedelta(days=1)
         )

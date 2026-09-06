@@ -83,6 +83,16 @@ class SearchView:
     timezone: str
     replaced_employee_name: str | None  # последний сотрудник места; None — пост не был закрыт графиком
     candidates_total: int
+    assigned_employee_id: UUID | None = (
+        None  # ADR 0018: текущий сотрудник места — у закрытого поиска тот, кто взял смену
+    )
+    assigned_employee_name: str | None = None
+    candidates_eligible: int = 0  # ADR 0020: ранг есть, предупреждений нет
+    candidates_warned: int = 0  # ранг есть, есть предупреждения
+    candidates_excluded: int = 0  # ранга нет
+    iteration: int = 1  # порядковый номер поиска по этому месту
+    seat_status: e.SeatStatus | None = None  # текущий статус места
+    current_search_id: UUID | None = None  # активный поиск по месту, если это другой поиск
 
 
 @dataclass(frozen=True)
@@ -99,12 +109,19 @@ async def search_views(uow: ShiftsUnitOfWork, searches: list[m.Search]) -> list[
     pairs = await uow.seats.with_duties_by_ids(seat_ids)
     duties = await duty_views(uow, [duty for _, duty in pairs.values()])
     last = await uow.versions.last_employee_of(seat_ids)
-    names = await uow.employees.names_of(set(last.values()))
+    current = {seat_id: seat.current_employee_id for seat_id, (seat, _) in pairs.items()}
+    names = await uow.employees.names_of(set(last.values()) | {eid for eid in current.values() if eid})
     replaced = {seat_id: names.get(employee_id) for seat_id, employee_id in last.items()}
     counts = await uow.candidates.count_by_search({s.id for s in searches})
+    iterations = await uow.searches.iterations(seat_ids)
+    active = await uow.searches.active_for_seats(seat_ids)
     out: list[SearchView] = []
     for s in searches:
-        duty = duties[pairs[s.seat_id][1].id]  # FK: место и наряд есть всегда
+        seat, duty_model = pairs[s.seat_id]  # FK: место и наряд есть всегда
+        duty = duties[duty_model.id]
+        assigned = current[s.seat_id]
+        eligible, warned, excluded = counts.get(s.id, (0, 0, 0))
+        other = active.get(s.seat_id)
         out.append(
             SearchView(
                 search_id=s.id,
@@ -123,7 +140,15 @@ async def search_views(uow: ShiftsUnitOfWork, searches: list[m.Search]) -> list[
                 ends_at=duty.ends_at,
                 timezone=duty.timezone,
                 replaced_employee_name=replaced.get(s.seat_id),
-                candidates_total=counts.get(s.id, 0),
+                candidates_total=eligible + warned + excluded,
+                assigned_employee_id=assigned,
+                assigned_employee_name=names.get(assigned) if assigned is not None else None,
+                candidates_eligible=eligible,
+                candidates_warned=warned,
+                candidates_excluded=excluded,
+                iteration=iterations.get(s.id, 1),
+                seat_status=seat.current_status,
+                current_search_id=other if other != s.id else None,
             )
         )
     return out

@@ -99,6 +99,7 @@ class ClearanceOut(ApiModel):
     granted_at: date
     expires_at: date | None
     revoked_at: datetime | None
+    restored_seats: int = 0  # ADR 0019: сколько мест, открытых отзывом, вернулись сотруднику при выдаче
 
 
 class TemplateCreate(BaseModel):

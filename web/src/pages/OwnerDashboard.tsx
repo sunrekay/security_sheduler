@@ -17,6 +17,8 @@ export default function OwnerDashboard() {
   const staffing = useQuery({ queryKey: ["r-staffing", ahead], queryFn: () => api.get<Row[]>(`/reports/staffing?from=${ahead.from}&to=${ahead.to}`) });
   const absences = useQuery({ queryKey: ["r-absences", behind], queryFn: () => api.get<Row[]>(`/reports/absences?from=${behind.from}&to=${behind.to}`) });
   const searches = useQuery({ queryKey: ["r-searches", behind], queryFn: () => api.get<Row>(`/reports/searches?from=${behind.from}&to=${behind.to}`) });
+  const hours = useQuery({ queryKey: ["r-hours", today], queryFn: () => api.get<Row[]>(`/reports/hours?period=${today}`) });
+  const normMissing = (hours.data ?? []).some((r) => r.norm_minutes === null); // ADR 0020: календарь не загружен
   const sum = (rows: Row[] | undefined, key: string) => (rows ?? []).reduce((acc, r) => acc + Number(r[key] ?? 0), 0);
   const total = sum(staffing.data, "total");
   const staffed = sum(staffing.data, "staffed") + sum(staffing.data, "completed");
@@ -27,6 +29,7 @@ export default function OwnerDashboard() {
     <>
       <h1>Обзор</h1>
       <ErrorText error={staffing.error ?? absences.error ?? searches.error} />
+      {normMissing && <p className="warn">Производственный календарь на этот период не загружен: в сводке часов нет нормы и отклонений.</p>}
       <div className="kpis">
         <div className="kpi"><span className="meta">Мест на 7 дней</span><strong>{total}</strong></div>
         <div className="kpi"><span className="meta">Укомплектовано</span><strong>{total ? Math.round((staffed / total) * 100) : 0}%</strong></div>
@@ -37,7 +40,7 @@ export default function OwnerDashboard() {
       <div className="scroll">
         <table>
           <tbody>
-            {Object.entries(searches.data ?? {}).map(([key, value]) => (
+            {Object.entries(searches.data ?? {}).filter(([key, value]) => !["calls", "cost_kopecks"].includes(key) || Number(value) > 0).map(([key, value]) => (
               <tr key={key}>
                 <td>{SEARCH_REPORT_LABEL[key] ?? key}</td>
                 <td>{formatReportValue(key, value)}</td>

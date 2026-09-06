@@ -12,7 +12,11 @@ from src.constants import MAX_PAGE_LIMIT
 from src.db import dto, enums as e, models as m
 from src.db.uow import ShiftsUnitOfWork
 from src.exceptions import DomainValidationError, NotFoundError, SearchActiveError, SeatStateConflictError
-from src.services.common import Actor, require_resource_scope
+from src.services.common import (
+    Actor,
+    require_seat_scope,
+    subordinate_ids,
+)
 from src.services.events import Aggregate, EventType
 from src.services.labor_rules import Evaluation
 from src.services.notifications_service import NotificationService
@@ -216,9 +220,12 @@ class OutreachService:
         now: datetime,
         *,
         force: bool = False,
+        actor_id: UUID | None = None,
     ) -> m.Search | None:
-        """Автостарт в горизонте search_horizon_hours; force — кнопка командира."""
-        if seat.current_status is not e.SeatStatus.OPEN:
+        """Автостарт в горизонте search_horizon_hours; force — кнопка командира (из open или, ADR 0021, escalated)."""
+        if seat.current_status is not e.SeatStatus.OPEN and not (
+            force and seat.current_status is e.SeatStatus.ESCALATED
+        ):
             return None
         if not force and not settings.auto_search_enabled:
             return None
@@ -229,6 +236,11 @@ class OutreachService:
         ):  # pragma: no cover  # статус open исключает активный поиск
             raise SearchActiveError("у места уже есть активный поиск")
         urgent = duty.starts_at - now <= timedelta(hours=settings.urgent_lead_hours)
+        cutoff_at = duty.starts_at - timedelta(hours=settings.escalate_before_hours)
+        late = cutoff_at <= now  # ADR 0020: срок уже наступил — поиск всё равно идёт, командира предупреждаем сразу
+        if late:
+            urgent = True
+            cutoff_at = duty.ends_at if duty.starts_at <= now else duty.starts_at
         stage = e.SearchStage.BOARD if settings.search_mode is e.SearchMode.BOARD_ONLY else e.SearchStage.MESSENGER
         snapshot = {
             "search_mode": settings.search_mode.value,
@@ -244,12 +256,18 @@ class OutreachService:
                 stage=stage,
                 urgent=urgent,
                 opened_at=now,
-                cutoff_at=duty.starts_at - timedelta(hours=settings.escalate_before_hours),
+                cutoff_at=cutoff_at,
                 policy_snapshot=snapshot,
             )
         )
         await self._engine.transition(
-            uow, seat, status=e.SeatStatus.SEARCHING, source=e.VersionSource.SYSTEM, now=now, search_id=search.id
+            uow,
+            seat,
+            status=e.SeatStatus.SEARCHING,
+            source=e.VersionSource.MANUAL if force else e.VersionSource.SYSTEM,
+            now=now,
+            search_id=search.id,
+            actor_id=actor_id,
         )
         await uow.outbox.add(
             EventType.SEARCH_OPENED,
@@ -258,6 +276,14 @@ class OutreachService:
             {"search_id": str(search.id)},
             organization_id=seat.organization_id,
         )
+        if late:  # командир узнаёт сразу, поиск при этом продолжается
+            await uow.outbox.add(
+                EventType.ESCALATION_RAISED,
+                Aggregate.SEARCH,
+                search.id,
+                {"search_id": str(search.id)},
+                organization_id=seat.organization_id,
+            )
         return search
 
     async def on_search_opened(self, uow: ShiftsUnitOfWork, search_id: UUID) -> None:
@@ -267,12 +293,8 @@ class OutreachService:
         seat = await uow.seats.get_by_id(search.seat_id)
         assert seat is not None  # noqa: S101  # FK
         duty, _, _, _ = await self._context(uow, seat)
-        now = utc_now()
         await self.build_candidates(uow, search, seat, duty)
-        if search.cutoff_at <= now:  # pragma: no branch  # арка if после await не трейсится (testing.md)
-            await self.escalate(uow, search, now, close_reason=e.CloseReason.CUTOFF)
-            return
-        await uow.outbox.add(
+        await uow.outbox.add(  # срок всегда впереди (ADR 0020); просроченное событие воркер обработает сразу
             EventType.SEARCH_CUTOFF,
             Aggregate.SEARCH,
             search.id,
@@ -289,7 +311,11 @@ class OutreachService:
         team_member_ids = set()
         if resource is not None and resource.team_id is not None:
             team_member_ids = {tm.employee_id for tm in await uow.team_members.members_of(resource.team_id)}
-        employees = await uow.employees.schedulable_active(seat.organization_id)
+        employees = [  # ADR 0018: на выход зовут только охранников; командира и администратора назначают вручную
+            emp
+            for emp in await uow.employees.schedulable_active(seat.organization_id)
+            if emp.role is e.EmployeeRole.GUARD
+        ]
         workloads = await uow.workloads.for_employees([emp.id for emp in employees])
         rows: list[tuple[tuple[Any, ...], m.Employee, Evaluation, m.EmployeeWorkload | None]] = []
         for employee in employees:
@@ -374,7 +400,15 @@ class OutreachService:
             }
             for o in offers
         ]
-        params = _params_for(duty, resource, site, seat.id, search_id=str(search.id), candidates_summary=summary)
+        params = _params_for(
+            duty,
+            resource,
+            site,
+            seat.id,
+            search_id=str(search.id),
+            candidates_summary=summary,
+            search_active="yes" if search.state is e.SearchState.ACTIVE else "no",  # ADR 0020: срочный поиск ещё идёт
+        )
         await self._notifications.notify_roles(
             uow,
             kind=e.NotificationKind.ESCALATION,
@@ -444,13 +478,15 @@ class OutreachService:
         if seat is None:
             raise NotFoundError("seat")
         duty, _, _, settings = await self._context(uow, seat)
-        await require_resource_scope(uow, actor, duty.resource_id)
-        if seat.current_status is not e.SeatStatus.OPEN:
+        await require_seat_scope(uow, actor, seat, duty)
+        if seat.current_status not in (e.SeatStatus.OPEN, e.SeatStatus.ESCALATED):
             raise SeatStateConflictError(
-                "поиск запускается только из статуса open", details={"current_status": seat.current_status.value}
+                "поиск запускается из статуса open или escalated", details={"current_status": seat.current_status.value}
             )
-        search = await self.open_search_if_due(uow, seat, duty, settings, utc_now(), force=True)
-        assert search is not None  # noqa: S101  # force=True при статусе open всегда создаёт поиск
+        search = await self.open_search_if_due(
+            uow, seat, duty, settings, utc_now(), force=True, actor_id=actor.employee_id
+        )
+        assert search is not None  # noqa: S101  # force=True при open/escalated всегда создаёт поиск
         return search
 
     async def stop_search(self, uow: ShiftsUnitOfWork, actor: Actor, search_id: UUID) -> m.Search:
@@ -461,7 +497,7 @@ class OutreachService:
         assert seat is not None  # noqa: S101  # FK
         duty = await uow.duties.get_by_id(seat.duty_id)
         assert duty is not None  # noqa: S101  # FK
-        await require_resource_scope(uow, actor, duty.resource_id)
+        await require_seat_scope(uow, actor, seat, duty)
         if search.state is not e.SearchState.ACTIVE:
             raise SeatStateConflictError("поиск уже закрыт", details={"current_status": seat.current_status.value})
         now = utc_now()
@@ -483,10 +519,17 @@ class OutreachService:
             return await search_views(uow, searches)
         team_ids = await uow.teams.commanded_by(actor.employee_id)
         resource_ids = set(await uow.resources.ids_of_teams(team_ids))
+        people = await subordinate_ids(uow, actor) or set()  # ADR 0021: поиски по местам подчинённых тоже видны
+        seat_ids = {s.seat_id for s in searches}
+        pairs = await uow.seats.with_duties_by_ids(seat_ids)
+        last = await uow.versions.last_employee_of(seat_ids)
         out: list[m.Search] = []
         for search in searches:
-            pair = await uow.seats.with_duty(search.seat_id)
-            if pair is not None and pair[1].resource_id in resource_ids:
+            seat, duty = pairs[search.seat_id]
+            mine = seat.current_employee_id in people or (
+                seat.current_employee_id is None and last.get(seat.id) in people
+            )
+            if duty.resource_id in resource_ids or mine:
                 out.append(search)
         return await search_views(uow, out)
 
@@ -496,7 +539,7 @@ class OutreachService:
             raise NotFoundError("search")
         pair = await uow.seats.with_duty(search.seat_id)
         assert pair is not None  # noqa: S101  # FK
-        await require_resource_scope(uow, actor, pair[1].resource_id)
+        await require_seat_scope(uow, actor, pair[0], pair[1])
         candidates = await uow.candidates.for_search(search.id)
         offers = await uow.offers.for_search(search.id)
         names = await uow.employees.names_of({c.employee_id for c in candidates} | {o.employee_id for o in offers})

@@ -3,7 +3,7 @@ import type { Seat } from "../lib/api";
 import { Clock, Moon, Pin } from "../lib/icons";
 import { MONTHS_SHORT, WEEKDAYS, durationMinutes, hoursLabel, hoursOf, isNight, nightMinutes, span } from "../lib/format";
 import { dayKey, keyParts, keyWeekday, todayKey } from "../lib/tz";
-import { STATUS_TEXT, STATUS_TONE, warningLabel } from "./labels";
+import { REPLACEMENT_MARK, STATUS_TEXT, STATUS_TONE, warningLabel } from "./labels";
 
 export function StatusPill({ status }: { status: Seat["version"]["status"] }) {
   return <span className={`pill ${STATUS_TONE[status]}`}>{STATUS_TEXT[status]}</span>;
@@ -30,7 +30,7 @@ export function ShiftCard({ seat, children, onClick, showStatus = true }: { seat
         <div className="title">
           <span>{seat.duty.site_name}</span>
           {showStatus && (declined ? <span className="pill bad">Отказ</span> : <StatusPill status={seat.version.status} />)}
-          {seat.replacement && seat.version.employee_id === null && !declined && <span className="pill replace">замена</span>}
+          {seat.replacement && seat.version.employee_id === null && !declined && <span className="pill replace">{REPLACEMENT_MARK}</span>}
           {urgent && seat.version.employee_id === null && <span className="pill accent">срочно</span>}
         </div>
         <div className="sub">

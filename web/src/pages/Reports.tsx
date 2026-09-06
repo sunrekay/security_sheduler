@@ -5,12 +5,13 @@ import { useOrgTz } from "../lib/cabinet";
 import { addDaysKey, keyParts, todayKey } from "../lib/tz";
 import { hoursOf } from "../lib/format";
 import { DateRange, ErrorText } from "../lib/ui";
+import { DatePicker } from "../components/DatePicker";
 import { REASON_TEXT, SEARCH_REPORT_LABEL, formatReportValue, label } from "../components/labels";
 
 // Сводки словами (ADR 0016): русские заголовки, имена вместо идентификаторов, часы вместо минут.
 interface StaffingRow { date: string; resource_id: string; site_name?: string; resource_name?: string; total: number; staffed: number; open: number; completed: number; no_show: number; replaced: number }
 interface AbsenceRow { employee_id: string; employee_name?: string | null; absences: number; under_2h: number; "2h_12h": number; over_12h: number; reasons: Record<string, number>; no_show: number }
-interface HoursRow { employee_id: string; employee_name?: string | null; paid_minutes: number; night_minutes: number; extra_shifts: number; norm_minutes: number; delta_minutes: number }
+interface HoursRow { employee_id: string; employee_name?: string | null; paid_minutes: number; night_minutes: number; extra_shifts: number; norm_minutes: number | null; delta_minutes: number | null }
 interface Column<T> { title: string; cell: (row: T) => ReactNode; num?: boolean }
 
 const person = (name: string | null | undefined) => name ?? "сотрудник";
@@ -56,8 +57,8 @@ const HOURS: Column<HoursRow>[] = [
   { title: "Оплачиваемые", cell: (r) => hours(r.paid_minutes), num: true },
   { title: "Ночные", cell: (r) => hours(r.night_minutes), num: true },
   { title: "Сверх графика", cell: (r) => r.extra_shifts, num: true },
-  { title: "Норма", cell: (r) => hours(r.norm_minutes), num: true },
-  { title: "Отклонение", cell: (r) => signed(r.delta_minutes), num: true },
+  { title: "Норма", cell: (r) => (r.norm_minutes === null ? "—" : hours(r.norm_minutes)), num: true },
+  { title: "Отклонение", cell: (r) => (r.delta_minutes === null ? "—" : signed(r.delta_minutes)), num: true },
 ];
 
 export default function Reports() {
@@ -87,7 +88,7 @@ export default function Reports() {
         <div className="scroll">
           <table>
             <tbody>
-              {Object.entries(searches.data).map(([key, value]) => (
+              {Object.entries(searches.data).filter(([key, value]) => !["calls", "cost_kopecks"].includes(key) || Number(value) > 0).map(([key, value]) => (
                 <tr key={key}><td>{SEARCH_REPORT_LABEL[key] ?? key}</td><td>{formatReportValue(key, value)}</td></tr>
               ))}
             </tbody>
@@ -100,9 +101,12 @@ export default function Reports() {
       <Table rows={absences.data} columns={ABSENCES} empty="Невыходов не было." />
       <h2>Часы за учётный период</h2>
       <div className="row">
-        <label>Дата внутри периода<input type="date" value={period} onChange={(e) => setPeriod(e.target.value)} /></label>
+        <DatePicker label="Дата внутри периода" value={period} onChange={(day) => setPeriod(day as typeof period)} />
         <button className="secondary" onClick={() => void download()}>Скачать XLSX</button>
       </div>
+      {hoursRows.data?.some((r) => r.norm_minutes === null) && (
+        <p className="warn">Производственный календарь за этот период не загружен: норма и отклонение не считаются. Нормы грузит задача load_calendar_norms.</p>
+      )}
       <Table rows={hoursRows.data} columns={HOURS} empty="Смен в периоде нет." />
     </>
   );

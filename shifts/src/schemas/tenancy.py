@@ -162,6 +162,33 @@ class SubordinateOut(BaseModel):
     joined_at: datetime
 
 
+class NextConfirmationOut(BaseModel):
+    """Ближайшая неподтверждённая смена: место, начало и срок ответа."""
+
+    seat_id: UUID
+    starts_at: datetime
+    due_at: datetime
+
+
+class EmployeeSummaryOut(BaseModel):
+    """ADR 0022: сводка сотрудника — нагрузка периода, отказы и неявки за 90 дней, ближайшее подтверждение, проблемы."""
+
+    employee_id: UUID
+    period_start: date
+    period_end: date
+    paid_minutes: int
+    norm_minutes: int | None
+    load_percent: int | None
+    extra_shifts: int
+    absences: int
+    absences_under_2h: int
+    no_shows: int
+    last_absence_at: datetime | None
+    next_confirmation: NextConfirmationOut | None
+    declined_open: int
+    unconfirmed_soon: int
+
+
 class TeamResourcesRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     resource_ids: list[UUID] = Field(max_length=200)

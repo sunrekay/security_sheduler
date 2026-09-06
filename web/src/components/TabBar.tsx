@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type SVGProps } from "react";
+import { useEffect, useRef, useState, type ComponentType, type SVGProps } from "react";
 import { NavLink, useLocation } from "react-router-dom";
 import { BottomSheet } from "../lib/sheet";
 import { Dots } from "../lib/icons";
@@ -17,6 +17,17 @@ const PRIMARY = 4; // на узком экране: четыре раздела 
 export function TabBar({ items, context }: { items: TabItem[]; context?: string }) {
   const [more, setMore] = useState(false);
   const location = useLocation();
+  const nav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // отступ контента под панель считается от её настоящей высоты: подписи переносятся, safe-area разная
+    const el = nav.current;
+    if (!el || !("ResizeObserver" in window)) return;
+    const apply = () => document.documentElement.style.setProperty("--tabbar", `${el.offsetHeight}px`);
+    apply();
+    const observer = new ResizeObserver(apply);
+    observer.observe(el);
+    return () => { observer.disconnect(); document.documentElement.style.removeProperty("--tabbar"); };
+  }, []);
   useEffect(() => {
     // на телефоне поле ввода поднимает клавиатуру: панель уходит, чтобы не перекрывать форму
     const narrow = () => window.matchMedia("(max-width: 699px)").matches;
@@ -33,7 +44,7 @@ export function TabBar({ items, context }: { items: TabItem[]; context?: string 
   const restActive = rest.some((i) => (i.end ? location.pathname === i.to : location.pathname.startsWith(i.to)));
   return (
     <>
-      <nav className={`tabbar${items.length > 4 ? " wide" : ""}`} aria-label="Разделы" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
+      <nav ref={nav} className={`tabbar${items.length > 4 ? " wide" : ""}`} aria-label="Разделы" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
         {items.map((i) => (
           <NavLink key={i.to} to={i.to} end={i.end} className={rest.includes(i) ? "extra" : ""}>
             <i.icon />

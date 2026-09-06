@@ -10,6 +10,19 @@ export const STATUS_TEXT: Record<SeatStatus, string> = {
   no_show: "Неявка",
   cancelled: "Отменена",
 };
+/** Короткие формы для ячеек календаря и счётчиков — тот же словарь, что STATUS_TEXT (ADR 0021, глоссарий). */
+export const STATUS_SHORT: Record<SeatStatus, string> = {
+  planned: "не подтв.",
+  confirmed: "подтв.",
+  open: "свободно",
+  searching: "поиск",
+  escalated: "командир",
+  completed: "отработана",
+  no_show: "неявка",
+  cancelled: "отменена",
+};
+export const REPLACEMENT_MARK = "замена коллеги"; // признак свободного места, у которого был сотрудник; не статус
+export const NEED_REPLACEMENT_SHORT = "замена"; // сумма open + searching + escalated + no_show в календаре команды
 export const STATUS_TONE: Record<SeatStatus, "ok" | "warn" | "bad" | "brand" | ""> = {
   planned: "brand",
   confirmed: "ok",
@@ -29,6 +42,7 @@ export const WARNING_TEXT: Record<string, string> = {
   F_STATUS: "статус сотрудника",
   F_CLEARANCE: "нет допуска",
   F_OVERLAP: "пересечение смен",
+  F_REPLACED: "отказался от этой смены",
   F_UNREACHABLE: "нет связи",
 };
 export const REASON_TEXT: Record<string, string> = {
@@ -75,8 +89,8 @@ export const SEARCH_REPORT_LABEL: Record<string, string> = {
   median_fill_seconds: "время закрытия, медиана",
   p90_fill_seconds: "время закрытия, 90 % случаев",
   urgent_median_fill_seconds: "срочные: время закрытия, медиана",
-  calls: "звонков (с B-4)",
-  cost_kopecks: "стоимость обзвона (с B-4)",
+  calls: "звонков",
+  cost_kopecks: "стоимость обзвона",
 };
 /** Любой код перечисления словами; неизвестный — «код X», но никогда голое значение (ADR 0016). */
 export function label(dict: Record<string, string>, code: string | null | undefined): string {

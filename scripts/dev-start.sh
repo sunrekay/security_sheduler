@@ -22,6 +22,7 @@ step "Периферия: PostgreSQL, Redis, Keycloak, Mailpit"
 
 step "Миграции"
 "${COMPOSE[@]}" run --rm shifts-migrate
+"${COMPOSE[@]}" run --rm -T shifts-cron python -m src.cron.run load_calendar_norms --path deploy/calendar/ru-2026.csv >/dev/null  # нормы часов (ADR 0020)
 
 step "Приложение в dev-режиме (исходники смонтированы, перезапуск при правке)"
 "${COMPOSE[@]}" -f docker-compose.tls.yaml stop edge >/dev/null 2>&1 || true

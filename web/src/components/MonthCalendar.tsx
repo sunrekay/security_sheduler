@@ -2,6 +2,7 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowLeft, Check, ChevronRight, Clock, X } from "../lib/icons";
 import { addDaysKey, addMonthsKey, compareKeys, daysInMonth, keyOf, keyParts, keyWeekday, monthKey, type DayKey } from "../lib/tz";
 import { MONTHS, MONTHS_GEN, WEEKDAYS_FULL, plural } from "../lib/format";
+import { NEED_REPLACEMENT_SHORT, STATUS_SHORT } from "./labels";
 
 /** Команда: укомплектованность нарядов дня (командир, администратор, график подчинённого). */
 export interface DaySummary {
@@ -89,8 +90,8 @@ function TeamFacts({ s, compact }: { s: DaySummary; compact: boolean }) {
   return (
     <span className="facts" aria-hidden="true">
       {calm && <span className={`mark ${s.done > 0 && s.staffed === 0 ? "done" : "ok"}`}><Check /> {compact ? "" : `${s.duties}`}</span>}
-      {need > 0 && <span className="cnt bad">{need}{!compact && <span className="lbl"> замена</span>}</span>}
-      {s.unconfirmed > 0 && <span className="cnt warn">{s.unconfirmed}{!compact && <span className="lbl"> не подтв.</span>}</span>}
+      {need > 0 && <span className="cnt bad">{need}{!compact && <span className="lbl"> {NEED_REPLACEMENT_SHORT}</span>}</span>}
+      {s.unconfirmed > 0 && <span className="cnt warn">{s.unconfirmed}{!compact && <span className="lbl"> {STATUS_SHORT.planned}</span>}</span>}
       {!compact && !calm && <span className="cnt muted">{s.duties} {plural(s.duties, ["наряд", "наряда", "нарядов"])}</span>}
     </span>
   );
@@ -118,6 +119,7 @@ export function MonthCalendar({
   mine,
   compact = false,
   loading = false,
+  legend = true,
 }: {
   month: DayKey;
   today: DayKey;
@@ -128,6 +130,7 @@ export function MonthCalendar({
   mine?: Map<DayKey, MineSummary>;
   compact?: boolean;
   loading?: boolean;
+  legend?: boolean;
 }) {
   const grid = useMemo(() => monthGrid(month), [month]);
   const [direction, setDirection] = useState<"left" | "right">("left");
@@ -222,13 +225,13 @@ export function MonthCalendar({
           );
         })}
       </div>
-      <div className="cal-legend" aria-hidden="true">
+      {legend && <div className="cal-legend" aria-hidden="true">
         {mine ? (
           <><span><i className="warn" /> ждёт подтверждения</span><span><i className="ok" /> подтверждена</span><span><i className="bad" /> отказ</span><span><i className="done" /> отработана</span></>
         ) : (
           <><span><i className="ok" /> все подтверждены, число — наряды</span><span><i className="warn" /> не подтверждено</span><span><i className="bad" /> нужна замена</span><span><i className="done" /> отработано</span></>
         )}
-      </div>
+      </div>}
     </section>
   );
 }

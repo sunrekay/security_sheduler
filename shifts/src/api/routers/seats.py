@@ -13,6 +13,7 @@ from src.api.routers._time import range_for
 from src.schemas.seats import (
     AbsenceRequest,
     AbsenceResponse,
+    AssignableOut,
     AssignRequest,
     AttendanceRequest,
     AttendanceResponse,
@@ -48,6 +49,13 @@ async def board(
     async with uow_factory() as uow:
         start, end = await range_for(uow, actor, from_, to)
         return [_seat(v) for v in await container.staffing.board(uow, actor, start=start, end=end)]
+
+
+@router.get("/{seat_id}/assignable", response_model=list[AssignableOut])
+async def assignable(seat_id: UUID, actor: CurrentActor, uow_factory: Uow, container: Container) -> list[AssignableOut]:
+    async with uow_factory() as uow:
+        rows = await container.staffing.assignable_for_seat(uow, actor, seat_id)
+        return [AssignableOut.model_validate(asdict(v)) for v in rows]
 
 
 @router.get("/{seat_id}", response_model=SeatDetailOut)

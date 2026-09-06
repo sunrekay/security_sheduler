@@ -16,17 +16,78 @@ from src.db.uow import ShiftsUnitOfWork
 from src.exceptions import (
     DomainValidationError,
     ForbiddenError,
+    NotEligibleError,
     NotFoundError,
+    RuleBlockedError,
     SeatStateConflictError,
 )
-from src.services.common import Actor, commanded_resource_ids, require_admin, require_resource_scope, unique_guard
+from src.services.common import (
+    Actor,
+    commanded_resource_ids,
+    require_admin,
+    require_seat_scope,
+    subordinate_ids,
+    unique_guard,
+)
 from src.services.notifications_service import NotificationService
 from src.services.outreach_service import OutreachService
 from src.services.schedule import OFF_DAY, token_for, validate_cycle, window_bounds, zone
-from src.services.seat_engine import SeatEngine
+from src.services.seat_engine import SeatEngine, period_months, period_start_for
 from src.services.views import SeatView, seat_views
 
 ABSENCE_REASONS = (e.ReasonCode.SICK, e.ReasonCode.FAMILY, e.ReasonCode.TRANSPORT, e.ReasonCode.OTHER)
+SUMMARY_WINDOW = timedelta(days=90)  # ADR 0022: отказы и неявки в сводке сотрудника
+LATE_ABSENCE_MINUTES = 120  # отказ меньше чем за два часа до смены
+ACTION_WINDOW = timedelta(hours=48)  # неподтверждённые смены, которые уже пора трогать
+
+
+@dataclass(frozen=True)
+class ClearanceGrant:
+    """Результат выдачи допуска: сама запись и число мест, возвращённых сотруднику (ADR 0019)."""
+
+    clearance: m.Clearance
+    restored_seats: int
+
+
+@dataclass(frozen=True)
+class NextConfirmation:
+    """Ближайшая неподтверждённая смена сотрудника и срок ответа."""
+
+    seat_id: UUID
+    starts_at: datetime
+    due_at: datetime
+
+
+@dataclass(frozen=True)
+class EmployeeSummary:
+    """Сводка сотрудника для карточки подчинённого (ADR 0022): нагрузка, отказы, ближайшее подтверждение, проблемы."""
+
+    employee_id: UUID
+    period_start: date
+    period_end: date
+    paid_minutes: int
+    norm_minutes: int | None
+    load_percent: int | None
+    extra_shifts: int
+    absences: int
+    absences_under_2h: int
+    no_shows: int
+    last_absence_at: datetime | None
+    next_confirmation: NextConfirmation | None
+    declined_open: int
+    unconfirmed_soon: int
+
+
+@dataclass(frozen=True)
+class AssignableView:
+    """Кандидат на ручное назначение с результатом правил для конкретного места (ADR 0022)."""
+
+    employee_id: UUID
+    full_name: str
+    eligible: bool
+    excluded_by: list[str]
+    warnings: list[str]
+    rest_before_minutes: int | None
 
 
 @dataclass
@@ -223,7 +284,8 @@ class StaffingService:
         site_id: UUID,
         granted_at: date,
         expires_at: date | None,
-    ) -> m.Clearance:
+    ) -> ClearanceGrant:
+        """Выдача допуска; повторная выдача возвращает сотрудника на места, открытые отзывом (ADR 0019)."""
         require_admin(actor)
         if await uow.employees.get_in_org(actor.organization_id, employee_id) is None:
             raise NotFoundError("employee")
@@ -250,7 +312,41 @@ class StaffingService:
             action="create",
             diff={"site_id": {"to": str(site_id)}},
         )
-        return clearance
+        restored = await self._restore_after_grant(uow, actor, employee_id=employee_id, site_id=site_id)
+        return ClearanceGrant(clearance, restored)
+
+    async def _restore_after_grant(
+        self, uow: ShiftsUnitOfWork, actor: Actor, *, employee_id: UUID, site_id: UUID
+    ) -> int:
+        """Будущие свободные места объекта, открытые именно отзывом допуска у этого сотрудника, возвращаются ему.
+
+        Возврат — обычное назначение с проверками правил; конфликт оставляет место открытым, им займётся командир.
+        """
+        now = utc_now()
+        pairs = await uow.seats.vacant_future_on_site(site_id, now)
+        last = await uow.versions.last_employee_of({seat.id for seat, _ in pairs})
+        restored = 0
+        for seat, _duty in pairs:
+            if last.get(seat.id) != employee_id:
+                continue
+            history = await uow.versions.history(seat.id)
+            mine = max(i for i, v in enumerate(history) if v.employee_id == employee_id)
+            if history[mine + 1].reason_code is not e.ReasonCode.CLEARANCE_REVOKED:
+                continue  # открылось отказом, невыходом или сменой статуса — не возвращаем
+            try:
+                await self._engine.assign(
+                    uow,
+                    seat_id=seat.id,
+                    employee_id=employee_id,
+                    source=e.VersionSource.MANUAL,
+                    actor=actor,
+                    base_version_no=history[-1].version_no,
+                    comment="допуск возвращён",
+                )
+            except (NotEligibleError, RuleBlockedError, SeatStateConflictError):
+                continue  # пересечение или правило: место остаётся открытым
+            restored += 1
+        return restored
 
     async def revoke_clearance(self, uow: ShiftsUnitOfWork, actor: Actor, *, employee_id: UUID, site_id: UUID) -> None:
         """Отзыв допуска открывает будущие места сотрудника на ресурсах объекта в той же транзакции."""
@@ -529,7 +625,116 @@ class StaffingService:
     ) -> list[SeatView]:
         ids = await self._scope_resources(uow, actor, team_id=team_id, site_id=site_id)
         pairs = await uow.seats.seats_with_duties(actor.organization_id, start=start, end=end, resource_ids=ids)
+        people = await subordinate_ids(uow, actor)
+        if people and team_id is None and site_id is None:  # ADR 0021: места подчинённых на чужих постах
+            seen = {seat.id for seat, _ in pairs}
+            extra = await uow.seats.seats_with_duties(
+                actor.organization_id, start=start, end=end, employee_ids=list(people)
+            )
+            vacant = await uow.seats.seats_with_duties(
+                actor.organization_id, start=start, end=end, statuses=OPEN_STATUSES
+            )
+            last = await uow.versions.last_employee_of({seat.id for seat, _ in vacant})
+            extra += [(seat, duty) for seat, duty in vacant if last.get(seat.id) in people]
+            for seat, duty in extra:
+                if seat.id not in seen:
+                    seen.add(seat.id)
+                    pairs.append((seat, duty))
+            pairs.sort(key=lambda pair: (pair[1].starts_at, pair[0].position))
         return await seat_views(uow, pairs)
+
+    async def employee_summary(self, uow: ShiftsUnitOfWork, actor: Actor, employee_id: UUID) -> EmployeeSummary:
+        """ADR 0022: командиру — о подчинённых, администратору — о любом, сотруднику — о себе."""
+        if employee_id != actor.employee_id and not actor.is_admin:
+            people = await subordinate_ids(uow, actor) or set()
+            if employee_id not in people:
+                raise ForbiddenError("сводка другого сотрудника недоступна")
+        if await uow.employees.get_in_org(actor.organization_id, employee_id) is None:
+            raise NotFoundError("employee")
+        now = utc_now()
+        settings = await uow.settings.get_by_id(actor.organization_id)
+        organization = await uow.organizations.get_by_id(actor.organization_id)
+        assert settings is not None and organization is not None  # noqa: S101  # создаются вместе с организацией
+        policy = await uow.labor_policies.get_by_id(actor.organization_id)
+        period = policy.accounting_period if policy else e.AccountingPeriod.MONTH
+        workload = await uow.workloads.get_by_id(employee_id)
+        start = (
+            workload.period_start
+            if workload
+            else period_start_for(now.astimezone(zone(organization.timezone)).date(), period)
+        )
+        months = len(period_months(start, period))
+        period_end = date(start.year + (start.month + months - 1) // 12, (start.month + months - 1) % 12 + 1, 1)
+        paid = workload.period_paid_minutes if workload else 0
+        norm = (workload.period_norm_minutes if workload else 0) or None
+        since = now - SUMMARY_WINDOW
+        reported = await uow.absences.in_range(
+            actor.organization_id, since, now + timedelta(days=1)
+        )  # конец включительно
+        absences = [a for a in reported if a.employee_id == employee_id]
+        no_shows = await uow.seats.seats_with_duties(
+            actor.organization_id, start=since, end=now, statuses=(e.SeatStatus.NO_SHOW,), employee_id=employee_id
+        )
+        planned = [
+            (seat, duty)
+            for seat, duty in await uow.seats.future_of_employee(employee_id, now)
+            if seat.current_status is e.SeatStatus.PLANNED
+        ]
+        deadline = timedelta(hours=settings.confirmation_deadline_hours)
+        declined_open = await uow.absences.vacant_seats_of(
+            actor.organization_id, employee_id, start=now, end=now + timedelta(days=settings.planning_horizon_days)
+        )
+        return EmployeeSummary(
+            employee_id=employee_id,
+            period_start=start,
+            period_end=period_end,
+            paid_minutes=paid,
+            norm_minutes=norm,
+            load_percent=round(paid * 100 / norm) if norm else None,
+            extra_shifts=workload.extra_shifts_in_period if workload else 0,
+            absences=len(absences),
+            absences_under_2h=sum(1 for a in absences if a.lead_minutes < LATE_ABSENCE_MINUTES),
+            no_shows=len(no_shows),
+            last_absence_at=max((a.reported_at for a in absences), default=None),
+            next_confirmation=(
+                NextConfirmation(planned[0][0].id, planned[0][1].starts_at, planned[0][1].starts_at - deadline)
+                if planned
+                else None
+            ),
+            declined_open=len(declined_open),
+            unconfirmed_soon=sum(1 for _, duty in planned if duty.starts_at - now < ACTION_WINDOW),
+        )
+
+    async def assignable_for_seat(self, uow: ShiftsUnitOfWork, actor: Actor, seat_id: UUID) -> list[AssignableView]:
+        """ADR 0022: кого можно поставить на место — с результатом правил, как при ручном назначении."""
+        if actor.role is e.EmployeeRole.GUARD:
+            raise ForbiddenError("список назначения доступен командиру и администратору")
+        pair = await uow.seats.with_duty(seat_id)
+        if pair is None:
+            raise NotFoundError("seat")
+        seat, duty = pair
+        await require_seat_scope(uow, actor, seat, duty)
+        people = await subordinate_ids(uow, actor)
+        employees = [
+            emp
+            for emp in await uow.employees.schedulable_active(actor.organization_id)
+            if people is None or emp.id in people
+        ]
+        rows: list[AssignableView] = []
+        for employee in employees:
+            evaluation = await self._engine.evaluate(uow, employee, seat, duty, automatic=False, own_return=True)
+            rows.append(
+                AssignableView(
+                    employee_id=employee.id,
+                    full_name=employee.full_name,
+                    eligible=evaluation.eligible,
+                    excluded_by=[*evaluation.excluded_by, *evaluation.blocked_by],
+                    warnings=list(evaluation.warnings),
+                    rest_before_minutes=evaluation.rest_before_minutes,
+                )
+            )
+        rows.sort(key=lambda r: (not r.eligible, len(r.warnings) > 0, r.full_name))
+        return rows
 
     async def list_my_seats(
         self, uow: ShiftsUnitOfWork, actor: Actor, *, start: datetime, end: datetime
@@ -595,7 +800,7 @@ class StaffingService:
                 raise NotFoundError("seat")
             hide = seat.current_employee_id != actor.employee_id and not same_duty
         elif actor.is_commander:
-            await require_resource_scope(uow, actor, duty.resource_id)
+            await require_seat_scope(uow, actor, seat, duty)
         views = await seat_views(uow, [(seat, duty)], viewer_employee_id=actor.employee_id, hide_others=hide)
         history = await uow.versions.history(seat.id) if not hide else []
         return views[0], history
@@ -652,7 +857,7 @@ class StaffingService:
         pair = await uow.seats.with_duty(seat_id)
         if pair is None:
             raise NotFoundError("seat")
-        await require_resource_scope(uow, actor, pair[1].resource_id)
+        await require_seat_scope(uow, actor, pair[0], pair[1])
         await self._engine.assign(
             uow,
             seat_id=seat_id,
@@ -675,7 +880,7 @@ class StaffingService:
         comment: str | None,
     ) -> tuple[SeatView, m.Search | None]:
         seat, duty, _ = await self._load_locked(uow, seat_id, base_version_no)
-        await require_resource_scope(uow, actor, duty.resource_id)
+        await require_seat_scope(uow, actor, seat, duty)
         return await self._open_for_absence(
             uow,
             seat,
@@ -800,7 +1005,7 @@ class StaffingService:
         comment: str | None,
     ) -> tuple[SeatView, SeatView | None]:
         seat, duty, _ = await self._load_locked(uow, seat_id, base_version_no)
-        await require_resource_scope(uow, actor, duty.resource_id)
+        await require_seat_scope(uow, actor, seat, duty)
         now = utc_now()
         if now < duty.starts_at:
             raise SeatStateConflictError(

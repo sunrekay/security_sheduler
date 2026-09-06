@@ -38,7 +38,7 @@ def test_clean_candidate_is_eligible():
         ({"status": e.EmployeeStatus.ON_LEAVE}, "F_STATUS"),
         ({"is_schedulable": False}, "F_STATUS"),
         ({"has_clearance": False}, "F_CLEARANCE"),
-        ({"is_previous_occupant": True}, "F_OVERLAP"),
+        ({"is_previous_occupant": True}, "F_REPLACED"),
         (
             {"neighbors": (Window(DUTY.starts_at - timedelta(hours=1), DUTY.starts_at + timedelta(hours=1)),)},
             "F_OVERLAP",

@@ -20,6 +20,7 @@ from src.schemas.tenancy import (
     EmployeeOut,
     EmployeePage,
     EmployeePatch,
+    EmployeeSummaryOut,
     LoginIssueRequest,
     LoginIssueResponse,
     PasswordResetRequest,
@@ -119,10 +120,10 @@ async def grant_clearance(
     employee_id: UUID, site_id: UUID, body: ClearanceCreate, actor: CurrentActor, uow_factory: Uow, container: Container
 ) -> ClearanceOut:
     async with uow_factory() as uow:
-        clearance = await container.staffing.grant_clearance(
+        grant = await container.staffing.grant_clearance(
             uow, actor, employee_id=employee_id, site_id=site_id, granted_at=body.granted_at, expires_at=body.expires_at
         )
-        return ClearanceOut.model_validate(clearance)
+        return ClearanceOut.model_validate(grant.clearance).model_copy(update={"restored_seats": grant.restored_seats})
 
 
 @router.delete("/{employee_id}/clearances/{site_id}", response_model=OkResponse)
@@ -148,3 +149,12 @@ async def employee_seats(
         start, end = await range_for(uow, actor, from_, to)
         views = await container.staffing.list_employee_seats(uow, actor, employee_id, start=start, end=end)
         return [SeatOut.model_validate(asdict(v)) for v in views]
+
+
+@router.get("/{employee_id}/summary", response_model=EmployeeSummaryOut)
+async def employee_summary(
+    employee_id: UUID, actor: CurrentActor, uow_factory: Uow, container: Container
+) -> EmployeeSummaryOut:
+    async with uow_factory() as uow:
+        summary = await container.staffing.employee_summary(uow, actor, employee_id)
+        return EmployeeSummaryOut.model_validate(asdict(summary))

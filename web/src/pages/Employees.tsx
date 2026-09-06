@@ -5,6 +5,7 @@ import { api, ROLE_LABEL, type ApiError, type Employee } from "../lib/api";
 import { useOrgTz } from "../lib/cabinet";
 import { todayKey } from "../lib/tz";
 import { useToast } from "../lib/toast";
+import { plural } from "../lib/format";
 import { Check } from "../lib/icons";
 import { ConfirmSheet } from "../components/ConfirmSheet";
 import { ErrorText, useForm } from "../lib/ui";
@@ -123,8 +124,12 @@ function Clearances({ employeeId, sites }: { employeeId: string; sites: Site[] }
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["clearances", employeeId] });
   const fail = (e: ApiError) => { toast("bad", e.message); refresh(); };
   const grant = useMutation({
-    mutationFn: (siteId: string) => api.post(`/employees/${employeeId}/clearances/${siteId}`, { granted_at: today }),
-    onSuccess: () => { toast("ok", "Допуск выдан"); refresh(); },
+    mutationFn: (siteId: string) => api.post<{ restored_seats: number }>(`/employees/${employeeId}/clearances/${siteId}`, { granted_at: today }),
+    onSuccess: (data) => { // ADR 0019: повторная выдача возвращает сотрудника на смены, открытые отзывом
+      const n = data.restored_seats;
+      toast("ok", n ? `Допуск выдан, сотрудник вернулся на ${n} ${plural(n, ["смену", "смены", "смен"])}` : "Допуск выдан");
+      refresh();
+    },
     onError: fail,
   });
   const revoke = useMutation({

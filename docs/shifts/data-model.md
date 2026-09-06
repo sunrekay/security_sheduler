@@ -48,7 +48,7 @@
 | `voice_provider` | `fake`; боевой провайдер выбирается в B-4 ([PLAN.md](../../PLAN.md)) |
 | `rule_mode` | `block`, `warn`, `off` |
 | `rule_code` | `R_ADJACENT`, `R_REST`, `R_WEEKLY_REST`, `R_PERIOD_NORM`, `R_OVERTIME_CAP` |
-| `filter_code` | `F_STATUS`, `F_CLEARANCE`, `F_OVERLAP`, `F_UNREACHABLE` |
+| `filter_code` | `F_STATUS`, `F_CLEARANCE`, `F_OVERLAP`, `F_REPLACED`, `F_UNREACHABLE` |
 | `accounting_period` | `month`, `quarter`, `year` |
 | `unconfirmed_action` | `notify_commander`, `open_seat` |
 | `search_mode` | `board_only`, `messenger`, `full` |

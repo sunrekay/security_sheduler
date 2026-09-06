@@ -91,9 +91,10 @@ def evaluate_filters(ctx: CandidateContext, duty: Window, *, automatic: bool) ->
         codes.append(e.FilterCode.F_STATUS)
     if not ctx.has_clearance:
         codes.append(e.FilterCode.F_CLEARANCE)
-    overlaps = any(n.starts_at < duty.ends_at and n.ends_at > duty.starts_at for n in ctx.neighbors)
-    if overlaps or ctx.is_previous_occupant:
+    if any(n.starts_at < duty.ends_at and n.ends_at > duty.starts_at for n in ctx.neighbors):
         codes.append(e.FilterCode.F_OVERLAP)
+    if ctx.is_previous_occupant:  # ADR 0018: свой код, чтобы командир видел, кого заменяют
+        codes.append(e.FilterCode.F_REPLACED)
     if automatic and not ctx.reachable:
         codes.append(e.FilterCode.F_UNREACHABLE)
     return tuple(codes)

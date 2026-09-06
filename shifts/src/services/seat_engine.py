@@ -52,7 +52,9 @@ ALLOWED_TRANSITIONS: dict[e.SeatStatus, frozenset[e.SeatStatus]] = {
             e.SeatStatus.CANCELLED,
         }
     ),
-    e.SeatStatus.ESCALATED: frozenset({e.SeatStatus.PLANNED, e.SeatStatus.CONFIRMED, e.SeatStatus.CANCELLED}),
+    e.SeatStatus.ESCALATED: frozenset(  # ADR 0021: повторный поиск из эскалации
+        {e.SeatStatus.SEARCHING, e.SeatStatus.PLANNED, e.SeatStatus.CONFIRMED, e.SeatStatus.CANCELLED}
+    ),
     e.SeatStatus.NO_SHOW: frozenset({e.SeatStatus.OPEN}),
     e.SeatStatus.COMPLETED: frozenset(),
     e.SeatStatus.CANCELLED: frozenset(),
@@ -417,8 +419,10 @@ class SeatEngine:
         year_dt = datetime.combine(date(today.year, 1, 1), datetime.min.time(), tzinfo=tz)
         period_minutes, extra = await uow.versions.paid_minutes_for(employee_id, start_dt, end_dt)
         year_minutes, _ = await uow.versions.paid_minutes_for(employee_id, year_dt, year_dt + timedelta(days=366))
-        period_norm = await uow.calendar_norms.norm_minutes("RU", today.year, months)
-        year_norm = await uow.calendar_norms.norm_minutes("RU", today.year, list(range(1, 13)))
+        period_norm = (
+            await uow.calendar_norms.norm_minutes("RU", today.year, months) or 0
+        )  # нет календаря — правило молчит
+        year_norm = await uow.calendar_norms.norm_minutes("RU", today.year, list(range(1, 13))) or 0
         windows = await uow.seats.occupied_windows(employee_id, now - timedelta(days=60), now + timedelta(days=60))
         past = [en for _, _, en in windows if en <= now]
         future = [s for _, s, _ in windows if s > now]

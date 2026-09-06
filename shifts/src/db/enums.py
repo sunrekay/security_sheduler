@@ -190,6 +190,7 @@ class FilterCode(StrEnum):
     F_STATUS = "F_STATUS"
     F_CLEARANCE = "F_CLEARANCE"
     F_OVERLAP = "F_OVERLAP"
+    F_REPLACED = "F_REPLACED"  # ADR 0018: бывший сотрудник места — отказ, невыход, неявка
     F_UNREACHABLE = "F_UNREACHABLE"
 
 

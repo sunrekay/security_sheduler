@@ -56,6 +56,7 @@ _ALLOWED_PARAMS = frozenset(
         "offer_id",
         "confirmation_id",
         "candidates_summary",
+        "search_active",
         "digest_date",
     }
 )

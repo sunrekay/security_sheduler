@@ -36,6 +36,8 @@ step "Образы (web собирается с адресом $ORIGIN/auth)"
 step "Периферия и миграции"
 "${COMPOSE[@]}" up -d --wait postgres redis keycloak mailpit
 "${COMPOSE[@]}" run --rm shifts-migrate
+step "Производственный календарь РФ: нормы часов"  # ADR 0020: без норм сводка часов показывает «норма не загружена»
+"${COMPOSE[@]}" run --rm -T shifts-cron python -m src.cron.run load_calendar_norms --path deploy/calendar/ru-2026.csv >/dev/null
 
 step "Стек за edge-nginx"
 "${TLS[@]}" up -d --wait --remove-orphans  # TLS-оверлей меняет env Keycloak — он пересоздаётся, ждём здоровья всего стека

@@ -3,7 +3,7 @@ import { useMemo } from "react";
 import { installTransport, type Transport } from "../lib/api";
 import { CabinetApp } from "../App";
 import { me, mine, notifications, open } from "./fixtures";
-import { assignments, duties, employees, members, policy, reports, resources, roles, searchDetail, searches, settings, sites, subordinates, teams, templates, windows } from "./desk";
+import { assignableFor, assignments, duties, employees, members, policy, reports, resources, roles, searchDetail, searches, settings, sites, subordinates, summaryOf, teams, templates, windows } from "./desk";
 import { Route, Routes, useLocation } from "react-router-dom";
 
 const state = { mine: [...mine], open: [...open], notifications: [...notifications] };
@@ -38,6 +38,9 @@ const transport: Transport = async <T,>(method: string, path: string, body?: unk
   if (route === "/seats/mine") return state.mine as T;
   if (route === "/seats/open") return state.open.filter((s) => s.version.status === "open" || s.version.status === "searching") as T;
   if (route === "/me/notifications") return state.notifications as T;
+  const summaryMatch = route.match(/^\/employees\/([^/]+)\/summary$/);
+  if (summaryMatch) return summaryOf(summaryMatch[1]) as T;
+  if (/^\/seats\/[^/]+\/assignable$/.test(route)) return assignableFor() as T;
   const seatMatch = route.match(/^\/seats\/([^/]+)(?:\/(confirm|decline|book))?$/);
   if (seatMatch) {
     const [, id, action] = seatMatch;

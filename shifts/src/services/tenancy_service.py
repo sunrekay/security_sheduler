@@ -498,6 +498,8 @@ class TenancyService:
         out: list[tuple[m.Team, m.TeamMember, m.Employee]] = []
         for team in teams:
             for member in await uow.team_members.members_of(team.id):
+                if member.employee_id == actor.employee_id:
+                    continue  # командир состоит в своей команде, но сам себе не подчинённый
                 employee = await uow.employees.get_by_id(member.employee_id)
                 assert employee is not None  # noqa: S101  # FK
                 out.append((team, member, employee))

@@ -44,11 +44,13 @@ class LaborPolicyRepository(BaseRepository[m.LaborPolicy, dto.CreateLaborPolicyD
 class CalendarNormRepository(BaseRepository[m.CalendarNorm, dto.CreateCalendarNormDTO, dto.UpdateCalendarNormDTO]):
     model = m.CalendarNorm
 
-    async def norm_minutes(self, country: str, year: int, months: list[int]) -> int:
-        stmt = select(func.coalesce(func.sum(m.CalendarNorm.norm_minutes), 0)).where(
+    async def norm_minutes(self, country: str, year: int, months: list[int]) -> int | None:
+        """Сумма нормы за месяцы; None — производственный календарь за них не загружен (ADR 0020)."""
+        stmt = select(func.sum(m.CalendarNorm.norm_minutes)).where(
             m.CalendarNorm.country == country, m.CalendarNorm.year == year, m.CalendarNorm.month.in_(months)
         )
-        return int((await self._session.execute(stmt)).scalar_one())
+        value = (await self._session.execute(stmt)).scalar_one()
+        return int(value) if value is not None else None
 
     async def upsert(self, item: dto.CreateCalendarNormDTO) -> None:
         stmt = pg_insert(m.CalendarNorm).values(**item.model_dump())
@@ -284,6 +286,23 @@ class SeatRepository(BaseRepository[m.Seat, dto.CreateSeatDTO, dto.UpdateSeatDTO
         stmt = select(m.Seat).where(m.Seat.duty_id == duty_id).order_by(m.Seat.position)
         return list((await self._session.execute(stmt)).scalars().all())
 
+    async def vacant_future_on_site(self, site_id: UUID, now: datetime) -> list[tuple[m.Seat, m.Duty]]:
+        """Свободные будущие места на ресурсах объекта — кандидаты на возврат после повторной выдачи допуска (ADR 0019)."""
+        stmt = (
+            select(m.Seat, m.Duty)
+            .join(m.Duty, m.Duty.id == m.Seat.duty_id)
+            .join(m.Resource, m.Resource.id == m.Duty.resource_id)
+            .where(
+                m.Resource.site_id == site_id,
+                m.Seat.current_employee_id.is_(None),
+                m.Seat.current_status.in_(OPEN_STATUSES),
+                m.Duty.starts_at > now,
+            )
+            .order_by(m.Duty.starts_at, m.Seat.position)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [(row[0], row[1]) for row in rows]
+
     async def with_duties_by_ids(self, seat_ids: set[UUID]) -> dict[UUID, tuple[m.Seat, m.Duty]]:
         """Места с нарядами по идентификаторам одной выборкой — для сводки поисков (ADR 0017)."""
         stmt = select(m.Seat, m.Duty).join(m.Duty, m.Duty.id == m.Seat.duty_id).where(m.Seat.id.in_(seat_ids))
@@ -302,6 +321,7 @@ class SeatRepository(BaseRepository[m.Seat, dto.CreateSeatDTO, dto.UpdateSeatDTO
         end: datetime,
         statuses: tuple[e.SeatStatus, ...] | None = None,
         employee_id: UUID | None = None,
+        employee_ids: list[UUID] | None = None,
         resource_ids: list[UUID] | None = None,
     ) -> list[tuple[m.Seat, m.Duty]]:
         stmt = (
@@ -313,6 +333,8 @@ class SeatRepository(BaseRepository[m.Seat, dto.CreateSeatDTO, dto.UpdateSeatDTO
             stmt = stmt.where(m.Seat.current_status.in_(statuses))
         if employee_id is not None:
             stmt = stmt.where(m.Seat.current_employee_id == employee_id)
+        if employee_ids is not None:  # ADR 0021: места подчинённых командира на любых постах
+            stmt = stmt.where(m.Seat.current_employee_id.in_(employee_ids))
         if resource_ids is not None:
             stmt = stmt.where(m.Duty.resource_id.in_(resource_ids))
         rows = (await self._session.execute(stmt.order_by(m.Duty.starts_at, m.Seat.position))).all()
@@ -484,6 +506,21 @@ class SearchRepository(BaseRepository[m.Search, dto.CreateSearchDTO, dto.UpdateS
     async def active_for_seat(self, seat_id: UUID) -> m.Search | None:
         return await self.find_one(seat_id=seat_id, state=e.SearchState.ACTIVE)
 
+    async def active_for_seats(self, seat_ids: set[UUID]) -> dict[UUID, UUID]:
+        """Активный поиск по каждому месту (ADR 0020: закрытый поиск ведёт к текущему)."""
+        stmt = select(m.Search.seat_id, m.Search.id).where(
+            m.Search.seat_id.in_(seat_ids), m.Search.state == e.SearchState.ACTIVE
+        )
+        return {row[0]: row[1] for row in (await self._session.execute(stmt)).all()}
+
+    async def iterations(self, seat_ids: set[UUID]) -> dict[UUID, int]:
+        """Порядковый номер поиска по месту: первый — 1 (ADR 0020)."""
+        number = func.row_number().over(
+            partition_by=m.Search.seat_id, order_by=(m.Search.opened_at, m.Search.created_at, m.Search.id)
+        )
+        stmt = select(m.Search.id, number).where(m.Search.seat_id.in_(seat_ids))
+        return {row[0]: int(row[1]) for row in (await self._session.execute(stmt)).all()}
+
     async def list_by_org(self, organization_id: UUID, *, state: e.SearchState | None, limit: int) -> list[m.Search]:
         stmt = select(m.Search).where(m.Search.organization_id == organization_id)
         if state is not None:
@@ -507,14 +544,21 @@ class SearchCandidateRepository(BaseRepository[m.SearchCandidate, dto.CreateSear
         stmt = select(m.SearchCandidate).where(m.SearchCandidate.search_id == search_id)
         return list((await self._session.execute(stmt.order_by(m.SearchCandidate.rank.nulls_last()))).scalars().all())
 
-    async def count_by_search(self, search_ids: set[UUID]) -> dict[UUID, int]:
-        """Число кандидатов по поискам одной выборкой (ADR 0017)."""
+    async def count_by_search(self, search_ids: set[UUID]) -> dict[UUID, tuple[int, int, int]]:
+        """Кандидаты по поискам одной выборкой: подходят, с предупреждениями, исключены (ADR 0020)."""
+        ranked = m.SearchCandidate.rank.is_not(None)
+        warned = func.cardinality(m.SearchCandidate.warnings) > 0
         stmt = (
-            select(m.SearchCandidate.search_id, func.count())
+            select(
+                m.SearchCandidate.search_id,
+                func.count().filter(ranked, ~warned),
+                func.count().filter(ranked, warned),
+                func.count().filter(m.SearchCandidate.rank.is_(None)),
+            )
             .where(m.SearchCandidate.search_id.in_(search_ids))
             .group_by(m.SearchCandidate.search_id)
         )
-        return {row[0]: int(row[1]) for row in (await self._session.execute(stmt)).all()}
+        return {row[0]: (int(row[1]), int(row[2]), int(row[3])) for row in (await self._session.execute(stmt)).all()}
 
 
 class OfferRepository(BaseRepository[m.Offer, dto.CreateOfferDTO, dto.UpdateOfferDTO]):

@@ -49,15 +49,47 @@ export const subordinates = members.map((m) => {
   return { employee_id: e.employee_id, full_name: e.full_name, phone: e.phone, status: e.status, is_schedulable: e.is_schedulable, team_id: "t1", team_name: "Команда А", joined_at: m.joined_at };
 });
 export const settings = {
-  planning_horizon_days: 28, search_lead_hours: 72, confirmation_lead_hours: 18, confirmation_retry_hours: 3, confirmation_deadline_hours: 6,
-  board_stage_hours: 24, messenger_stage_hours: 2, voice_stage_hours: 1, urgent_threshold_hours: 6, quiet_hours_from: "22:00", quiet_hours_to: "07:00", auto_complete_after_hours: 2,
+  planning_horizon_days: 28,
+  confirmation_enabled: true,
+  confirmation_lead_hours: 18,
+  confirmation_retry_hours: 3,
+  confirmation_max_attempts: 3,
+  confirmation_deadline_hours: 6,
+  unconfirmed_action: "notify_commander",
+  auto_search_enabled: true,
+  search_mode: "board_only",
+  search_horizon_hours: 72,
+  messenger_wait_minutes: 20,
+  voice_ring_seconds: 30,
+  voice_attempts_per_candidate: 2,
+  voice_retry_minutes: 10,
+  voice_parallel_calls: 2,
+  urgent_lead_hours: 6,
+  urgent_parallel_calls: 3,
+  escalate_before_hours: 3,
+  quiet_hours_start: "22:00:00",
+  quiet_hours_end: "07:00:00",
+  voice_daily_budget_kopecks: null,
+  attendance_auto_complete_hours: 2,
 };
-export const policy = { adjacent_mode: "block", rest_mode: "warn", min_rest_hours: 12, weekly_rest_mode: "warn", weekly_rest_hours: 42, period_norm_mode: "warn", overtime_cap_mode: "warn", overtime_cap_hours_year: 120, period_kind: "month" };
+export const policy = {
+  accounting_period: "month",
+  adjacent_mode: "block",
+  adjacent_gap_minutes: 0,
+  rest_mode: "warn",
+  min_rest_minutes: 720,
+  weekly_rest_mode: "warn",
+  weekly_rest_minutes: 2520,
+  period_norm_mode: "warn",
+  overtime_cap_mode: "warn",
+  overtime_cap_minutes: 7200,
+};
 export const duties: Seat[] = [...mine, ...open];
 export const searches: Search[] = open.filter((s) => s.replacement).map((s, i) => ({
   search_id: `srch-${i}`, seat_id: s.seat_id, state: "active", stage: "board", urgent: i === 0, opened_at: new Date(Date.now() - 3600000 * (i + 1)).toISOString(), cutoff_at: new Date(new Date(s.duty.starts_at).getTime() - 3 * 3600000).toISOString(), closed_at: null, close_reason: null,
   site_name: s.duty.site_name, resource_name: s.duty.resource_name, window_code: s.duty.window_code, starts_at: s.duty.starts_at, ends_at: s.duty.ends_at, timezone: s.duty.timezone,
-  replaced_employee_name: i === 1 ? "Сергей Смирнов" : "Алексей Кузнецов", candidates_total: 3,
+  replaced_employee_name: i === 1 ? "Сергей Смирнов" : "Алексей Кузнецов", candidates_total: 3, assigned_employee_id: null, assigned_employee_name: null,
+  candidates_eligible: 1, candidates_warned: 1, candidates_excluded: 1, iteration: i === 0 ? 2 : 1, seat_status: "searching" as const, current_search_id: null,
 }));
 const nameOf = (id: string) => employees.find((e) => e.employee_id === id)?.full_name ?? null;
 export const searchDetail = (id: string) => ({
@@ -65,10 +97,21 @@ export const searchDetail = (id: string) => ({
   candidates: [
     { employee_id: ids(11), employee_name: nameOf(ids(11)), rank: 1, in_team: true, excluded_by: [], warnings: [], extra_shifts_in_period: 0, rest_before_minutes: 1440 },
     { employee_id: guard.employee_id, employee_name: nameOf(guard.employee_id), rank: 2, in_team: true, excluded_by: [], warnings: ["R_REST"], extra_shifts_in_period: 1, rest_before_minutes: 600 },
-    { employee_id: ids(12), employee_name: nameOf(ids(12)), rank: null, in_team: true, excluded_by: ["F_STATUS"], warnings: [], extra_shifts_in_period: 0, rest_before_minutes: null },
+    { employee_id: ids(12), employee_name: nameOf(ids(12)), rank: null, in_team: true, excluded_by: ["F_REPLACED"], warnings: [], extra_shifts_in_period: 0, rest_before_minutes: null },
   ],
   offers: [],
 });
+/** ADR 0022: сводка сотрудника и проверка назначения для превью. */
+export const summaryOf = (id: string) => ({
+  employee_id: id, period_start: "2026-09-01", period_end: "2026-10-01", paid_minutes: id === guard.employee_id ? 5280 : 9600, norm_minutes: 10560,
+  load_percent: id === guard.employee_id ? 50 : 91, extra_shifts: id === guard.employee_id ? 1 : 0, absences: id === ids(12) ? 2 : 0, absences_under_2h: id === ids(12) ? 1 : 0,
+  no_shows: 0, last_absence_at: id === ids(12) ? new Date(Date.now() - 5 * 86400000).toISOString() : null,
+  next_confirmation: id === guard.employee_id ? { seat_id: mine[1]?.seat_id ?? "x", starts_at: mine[1]?.duty.starts_at ?? new Date().toISOString(), due_at: new Date(new Date(mine[1]?.duty.starts_at ?? Date.now()).getTime() - 6 * 3600000).toISOString() } : null,
+  declined_open: id === ids(12) ? 1 : 0, unconfirmed_soon: id === guard.employee_id ? 1 : 0,
+});
+export const assignableFor = () => employees.filter((e) => e.is_schedulable && e.role === "guard").map((e, i) => ({
+  employee_id: e.employee_id, full_name: e.full_name, eligible: i !== 2, excluded_by: i === 2 ? ["F_OVERLAP"] : [], warnings: i === 1 ? ["R_REST"] : [], rest_before_minutes: i === 0 ? 1440 : i === 1 ? 600 : null,
+}));
 export const reports = {
   staffing: [
     { date: "2026-09-06", resource_id: "r1", site_name: "ТЦ «Заря»", resource_name: "Пост 1, главный вход", total: 2, staffed: 2, open: 0, completed: 0, no_show: 0, replaced: 0 },

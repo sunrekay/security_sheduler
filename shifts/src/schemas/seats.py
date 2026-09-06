@@ -84,6 +84,14 @@ class SearchOut(ApiModel):
     timezone: str | None = None
     replaced_employee_name: str | None = None
     candidates_total: int = 0
+    assigned_employee_id: UUID | None = None  # ADR 0018: кто взял смену у закрытого поиска
+    assigned_employee_name: str | None = None
+    candidates_eligible: int = 0  # ADR 0020: подходят / с предупреждениями / исключены
+    candidates_warned: int = 0
+    candidates_excluded: int = 0
+    iteration: int = 1
+    seat_status: e.SeatStatus | None = None
+    current_search_id: UUID | None = None
 
 
 class CandidateOut(ApiModel):
@@ -110,6 +118,17 @@ class OfferOut(ApiModel):
     answered_at: datetime | None
     answer: e.OfferAnswer | None
     employee_name: str | None = None  # ADR 0016
+
+
+class AssignableOut(ApiModel):
+    """ADR 0022: кандидат на ручное назначение с результатом правил для этого места."""
+
+    employee_id: UUID
+    full_name: str
+    eligible: bool
+    excluded_by: list[str]
+    warnings: list[str]
+    rest_before_minutes: int | None
 
 
 class SearchDetailOut(BaseModel):

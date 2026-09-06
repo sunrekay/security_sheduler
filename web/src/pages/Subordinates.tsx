@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, type Seat } from "../lib/api";
+import { api, type EmployeeSummary, type Seat } from "../lib/api";
 import { useCabinet, useOrgTz } from "../lib/cabinet";
 import { addDaysKey, dayKey, monthKey, todayKey, type DayKey } from "../lib/tz";
 import { ArrowLeft, ChevronRight, Users } from "../lib/icons";
-import { initials, keyTitle, plural } from "../lib/format";
+import { dayLabel, hoursOf, initials, keyTitle, plural, timeHM } from "../lib/format";
 import { MonthCalendar, describeSummary, monthGrid, summarize } from "../components/MonthCalendar";
 import { ShiftCard } from "../components/ShiftCard";
 import { EmptyState, Skeleton } from "../components/EmptyState";
@@ -37,6 +37,10 @@ export default function Subordinates() {
     for (const s of list.data ?? []) map.set(s.team_name, [...(map.get(s.team_name) ?? []), s]);
     return [...map.entries()];
   }, [list.data]);
+  const summaries = useQueries({ // ADR 0022: метки нагрузки, отказов и проблем у каждого
+    queries: (list.data ?? []).map((s) => ({ queryKey: ["summary", s.employee_id], queryFn: () => api.get<EmployeeSummary>(`/employees/${s.employee_id}/summary`) })),
+  });
+  const summaryOf = (id: string) => summaries[(list.data ?? []).findIndex((s) => s.employee_id === id)]?.data;
   return (
     <>
       <h1>Подчинённые</h1>
@@ -54,6 +58,7 @@ export default function Subordinates() {
                 <div style={{ flex: 1 }}>
                   <div style={{ fontWeight: 700 }}>{s.full_name}</div>
                   <div className="meta">{s.phone ?? "телефон не указан"}{!s.is_schedulable ? " · вне графика" : ""}</div>
+                  <SummaryBadges summary={summaryOf(s.employee_id)} />
                 </div>
                 <span className={`pill ${tone}`}>{label}</span>
                 <ChevronRight />
@@ -63,6 +68,61 @@ export default function Subordinates() {
         </section>
       ))}
     </>
+  );
+}
+
+/** Метки сводки в списке: нагрузка периода, отказы за 90 дней, открытые проблемы (ADR 0022). */
+function SummaryBadges({ summary }: { summary?: EmployeeSummary }) {
+  if (!summary) return null;
+  const issues = summary.declined_open + summary.unconfirmed_soon;
+  const loadTone = summary.load_percent === null ? "" : summary.load_percent >= 100 ? "bad" : summary.load_percent >= 85 ? "warn" : "ok";
+  return (
+    <div className="row badges">
+      {summary.load_percent !== null && <span className={`pill ${loadTone}`}>{summary.load_percent} % нормы</span>}
+      {summary.absences > 0 && <span className="pill warn">отказов: {summary.absences}</span>}
+      {summary.no_shows > 0 && <span className="pill bad">неявок: {summary.no_shows}</span>}
+      {issues > 0 && <span className="pill bad">проблем: {issues}</span>}
+    </div>
+  );
+}
+
+/** Сводка над календарём подчинённого: нагрузка полосой, ближайшее подтверждение, отказы, открытые проблемы. */
+function SummaryCard({ summary, tz, seatLink }: { summary?: EmployeeSummary; tz: string; seatLink: (id: string) => string }) {
+  if (!summary) return <Skeleton count={1} />;
+  const load = summary.load_percent;
+  const tone = load === null ? "" : load >= 100 ? "bad" : load >= 85 ? "warn" : "ok";
+  return (
+    <div className="card summary">
+      <div className="between">
+        <strong>Нагрузка периода</strong>
+        <span className={`pill ${tone}`}>{load === null ? "норма не загружена" : `${load} % нормы`}</span>
+      </div>
+      <div className="load-bar" aria-hidden="true"><i className={tone} style={{ width: `${Math.min(load ?? 0, 100)}%` }} /></div>
+      <div className="meta">{hoursOf(summary.paid_minutes)} ч из {summary.norm_minutes === null ? "—" : `${hoursOf(summary.norm_minutes)} ч`}{summary.extra_shifts ? ` · сверх графика: ${summary.extra_shifts}` : ""}</div>
+      <div className="facts-grid">
+        <div>
+          <span className="meta">Ближайшее подтверждение</span>
+          {summary.next_confirmation ? (
+            <Link to={seatLink(summary.next_confirmation.seat_id)}>{dayLabel(summary.next_confirmation.starts_at, tz)}, {timeHM(summary.next_confirmation.starts_at, tz)} · до {timeHM(summary.next_confirmation.due_at, tz)} {dayLabel(summary.next_confirmation.due_at, tz).toLowerCase()}</Link>
+          ) : <strong>нет</strong>}
+        </div>
+        <div>
+          <span className="meta">Отказы за 90 дней</span>
+          <strong>{summary.absences}{summary.absences_under_2h ? ` (${summary.absences_under_2h} меньше чем за 2 ч)` : ""}</strong>
+          {summary.last_absence_at && <span className="meta"> · последний {dayLabel(summary.last_absence_at, tz).toLowerCase()}</span>}
+        </div>
+        <div>
+          <span className="meta">Неявки за 90 дней</span>
+          <strong className={summary.no_shows ? "bad" : ""}>{summary.no_shows}</strong>
+        </div>
+        <div>
+          <span className="meta">Открытые проблемы</span>
+          <strong className={summary.declined_open + summary.unconfirmed_soon ? "bad" : ""}>
+            {summary.declined_open + summary.unconfirmed_soon === 0 ? "нет" : [summary.declined_open ? `свободных мест после отказа: ${summary.declined_open}` : "", summary.unconfirmed_soon ? `не подтверждено в ближайшие 48 ч: ${summary.unconfirmed_soon}` : ""].filter(Boolean).join(", ")}
+          </strong>
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -78,6 +138,7 @@ export function SubordinateSchedule() {
   const range = { from: grid.start, to: addDaysKey(grid.end, 1) };
   const people = useQuery({ queryKey: ["subordinates"], queryFn: () => api.get<Subordinate[]>("/me/subordinates") });
   const person = people.data?.find((s) => s.employee_id === employeeId);
+  const summary = useQuery({ queryKey: ["summary", employeeId], queryFn: () => api.get<EmployeeSummary>(`/employees/${employeeId}/summary`), enabled: Boolean(employeeId) });
   const seats = useQuery({
     queryKey: ["employee-seats", employeeId, range],
     queryFn: () => api.get<Seat[]>(`/employees/${employeeId}/seats?from=${range.from}&to=${range.to}`),
@@ -100,7 +161,8 @@ export function SubordinateSchedule() {
           <div className="meta">{monthCount} {plural(monthCount, ["смена", "смены", "смен"])} в этом месяце</div>
         </div>
       </div>
-      <ErrorText error={seats.error} />
+      <ErrorText error={seats.error ?? summary.error} />
+      <SummaryCard summary={summary.data} tz={tz} seatLink={seatLink} />
       <MonthCalendar month={month} today={today} onMonthChange={setMonth} selected={selected} onSelect={setSelected} summaries={summaries} compact loading={seats.isLoading} />
       {selected && (
         <div className="between"><h2>{keyTitle(selected, today)}</h2><span className="meta">{describeSummary(summaries.get(selected))}</span></div>

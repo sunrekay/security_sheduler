@@ -3,6 +3,7 @@ import { api, type Employee } from "../lib/api";
 import { useOrgTz } from "../lib/cabinet";
 import { todayKey } from "../lib/tz";
 import { ErrorText, useForm } from "../lib/ui";
+import { DatePicker, dateText } from "../components/DatePicker";
 
 interface Template { template_id: string; name: string; cycle: string[]; is_active: boolean }
 interface Assignment { assignment_id: string; employee_id: string; template_id: string; resource_id: string; anchor_date: string; valid_from: string; valid_to: string | null }
@@ -60,9 +61,9 @@ export default function Schedule() {
               {resources.data?.map((r) => <option key={r.resource_id} value={r.resource_id}>{r.name}</option>)}
             </select>
           </label>
-          <label>Якорь цикла<input type="date" required {...assignment.bind("anchor_date")} /></label>
-          <label>Действует с<input type="date" required {...assignment.bind("valid_from")} /></label>
-          <button type="submit">Назначить</button>
+          <DatePicker label="Якорь цикла" value={assignment.values.anchor_date} onChange={(day) => assignment.set("anchor_date", day)} />
+          <DatePicker label="Действует с" value={assignment.values.valid_from} onChange={(day) => assignment.set("valid_from", day)} />
+          <button type="submit" disabled={!assignment.values.anchor_date || !assignment.values.valid_from}>Назначить</button>
         </form>
       </div>
       <ErrorText error={templates.error ?? assignments.error ?? createTemplate.error ?? createAssignment.error ?? end.error} />
@@ -76,9 +77,9 @@ export default function Schedule() {
                 <td>{name(a.employee_id)}</td>
                 <td>{templates.data?.find((t) => t.template_id === a.template_id)?.name}</td>
                 <td>{resources.data?.find((r) => r.resource_id === a.resource_id)?.name}</td>
-                <td>{a.anchor_date}</td>
-                <td>{a.valid_from}</td>
-                <td>{a.valid_to ?? "—"}</td>
+                <td>{dateText(a.anchor_date)}</td>
+                <td>{dateText(a.valid_from)}</td>
+                <td>{a.valid_to ? dateText(a.valid_to) : "—"}</td>
                 <td>{!a.valid_to && <button className="danger" onClick={() => end.mutate(a.assignment_id)}>Завершить сегодня</button>}</td>
               </tr>
             ))}

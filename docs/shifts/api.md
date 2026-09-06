@@ -26,7 +26,8 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 |---|---|---|
 | `GET /me` | все | сотрудник, роль, организация, каналы |
 | `GET,POST /employees`; `GET,PATCH /employees/{id}` | `admin` | сотрудники |
-| `GET /me/subordinates` | `commander`, `admin` | состав команд командира (администратору — всех): `employee_id`, `full_name`, `phone`, `status`, `is_schedulable`, `team_id`, `team_name`, `joined_at` |
+| `GET /me/subordinates` | `commander`, `admin` | состав команд командира без него самого (администратору — всех команд): `employee_id`, `full_name`, `phone`, `status`, `is_schedulable`, `team_id`, `team_name`, `joined_at` |
+| `GET /employees/{id}/summary` | `admin`, `owner`; `commander` по подчинённым; сотрудник — о себе | сводка сотрудника (ADR 0022): `period_start`, `period_end`, `paid_minutes`, `norm_minutes` (`null` без календаря), `load_percent` (`null` без нормы), `extra_shifts`; за 90 дней `absences`, `absences_under_2h`, `no_shows`, `last_absence_at`; `next_confirmation` (`seat_id`, `starts_at`, `due_at`) или `null`; `declined_open`, `unconfirmed_soon`; `403 FORBIDDEN` вне области |
 | `GET /employees/{id}/seats?from&to` | `admin`; `commander` по составу своих команд; сотрудник — свои | график сотрудника: список представлений места за период (≤ 92 дней); `403 FORBIDDEN` вне области |
 | `POST /employees/{id}/login` | `admin` | выдача логина: тело `login` (`^[a-z][a-z0-9_]{2,31}$`) и `password` (8..64 символов, цифра и строчная буква; без него — сгенерированный); ответ `201` с `username`, `password` один раз; `409 LOGIN_EXISTS`, `400 DOMAIN_VALIDATION` при нарушении политики |
 | `POST /employees/{id}/login/reset-password` | `admin` | новый пароль: тело `password` необязательно (те же правила), ответ `200` с `password` один раз; `404 LOGIN_NOT_FOUND` без логина |
@@ -36,21 +37,22 @@ SEAT_STATE_CONFLICT`, повтор уже применённого запрос�
 | `POST,DELETE /teams/{id}/members/{employee_id}`; `PUT /teams/{id}/resources` | `commander` своей, `admin` | состав и ресурсы |
 | `GET,POST /sites`; `PATCH /sites/{id}` | `admin` | объекты |
 | `GET,POST /resources`; `PATCH /resources/{id}`; `PUT /resources/{id}/windows` | `admin` | ресурсы и окна |
-| `POST,DELETE /employees/{id}/clearances/{site_id}` | `admin` | допуски |
+| `POST,DELETE /employees/{id}/clearances/{site_id}` | `admin` | допуски; ответ `POST` несёт `restored_seats` — сколько будущих мест, открытых отзывом и ещё свободных, вернулись сотруднику (ADR 0019) |
 | `GET,POST /schedule-templates`; `PATCH /schedule-templates/{id}` | `admin` | шаблоны |
 | `GET,POST /schedule-assignments`; `PATCH /schedule-assignments/{id}` | `admin` | назначения графика (`valid_to`) |
 | `GET /duties?from&to&team_id\|site_id`; `POST /duties/{id}/cancel` | `commander`, `admin`, `owner` | наряды команды |
 | `GET /seats/mine?from&to` | все с `is_schedulable` | свои места и места, от которых вызывающий отказался, пока они свободны (`absence`, ADR 0015) |
 | `GET /seats/open?from&to` | `guard`, `commander` | доска: открытые места, доступные вызывающему |
-| `GET /seats/{id}`; `GET /seats/{id}/versions` | по области | место и история |
+| `GET /seats/{id}/assignable` | `commander`, `admin`, `owner` по области места | кого можно поставить на место (ADR 0022): `employee_id`, `full_name`, `eligible`, `excluded_by`, `warnings`, `rest_before_minutes`; командиру — подчинённые, администратору — все в графике; порядок: подходят, с предупреждениями, исключены |
+| `GET /seats/{id}`; `GET /seats/{id}/versions` | по области: посты команд командира и места его подчинённых (ADR 0021) | место и история |
 | `POST /seats/{id}/confirm` | сотрудник места | подтверждение своей смены |
 | `POST /seats/{id}/decline` | сотрудник места | отказ от своей смены: невыход от первого лица |
 | `POST /seats/{id}/book` | `guard`, `commander` | бронирование |
 | `POST /seats/{id}/absence` | `commander`, `admin` | невыход |
 | `POST /seats/{id}/assign` | `commander`, `admin` | назначение вручную |
 | `POST /seats/{id}/attendance` | `commander`, `admin` | факт выхода |
-| `POST /seats/{id}/search`; `POST /searches/{id}/stop` | `commander`, `admin` | запуск и остановка поиска |
-| `GET /searches?state`; `GET /searches/{id}` | `commander`, `admin`, `owner` | поиски со сводкой места (`site_name`, `resource_name`, `window_code`, `starts_at`, `ends_at`, `timezone`, `replaced_employee_name`, `candidates_total` — ADR 0017), кандидаты и предложения (с `employee_name`, ADR 0016) |
+| `POST /seats/{id}/search`; `POST /searches/{id}/stop` | `commander`, `admin` | запуск поиска из `open` и повторный из `escalated` (место → `searching`, новый поиск с `iteration + 1`, ADR 0021); остановка |
+| `GET /searches?state`; `GET /searches/{id}` | `commander`, `admin`, `owner` | поиски со сводкой места (`site_name`, `resource_name`, `window_code`, `starts_at`, `ends_at`, `timezone`, `replaced_employee_name`, `candidates_total` — ADR 0017; `assigned_employee_id`, `assigned_employee_name` — кто взял смену, ADR 0018; `candidates_eligible`, `candidates_warned`, `candidates_excluded`, `iteration`, `seat_status`, `current_search_id` — ADR 0020), кандидаты и предложения (с `employee_name`, ADR 0016) |
 | `GET,PUT /organization/settings`; `GET,PUT /organization/labor-policy` | `admin`, `owner` | настройки |
 | `GET /reports/staffing`, `/reports/absences`, `/reports/searches`, `/reports/hours?format=json\|xlsx` | `owner`, `admin`; `commander` по командам | сводки |
 | `POST /webhooks/telegram`, `/webhooks/max`, `/webhooks/voice/{provider}` | провайдер | входящие события |

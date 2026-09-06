@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiError, type Seat } from "../lib/api";
 import { useOrgTz } from "../lib/cabinet";
@@ -65,6 +65,13 @@ export default function Replacements() {
     soon: sorted.filter((s) => s.replacement && new Date(s.duty.starts_at).getTime() < threshold),
     all: sorted,
   };
+  const chosen = useRef(false); // пока сотрудник не выбрал режим сам, открываем самое срочное из доступного
+  useEffect(() => {
+    if (chosen.current || !open.data) return;
+    setMode(byMode.soon.length > 0 ? "soon" : byMode.ahead.length > 0 ? "ahead" : "all");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open.data]);
+  const pick = (m: Mode) => { chosen.current = true; setMode(m); };
   const items = byMode[mode].filter((s) => kind === "any" || isNight(s.duty.starts_at, s.duty.timezone) === (kind === "night"));
   const groups = useMemo(() => {
     const map = new Map<string, Seat[]>();
@@ -80,13 +87,13 @@ export default function Replacements() {
       <h1 style={{ marginBottom: 6 }}>Замены</h1>
       <p className="meta">Свободные смены: коллег, которые написали «не смогу», и посты без людей. Возьмите ту, что подходит, — командиру звонить не нужно.</p>
       <div className="segment block" role="tablist" style={{ marginBottom: 8 }}>
-        <button type="button" role="tab" aria-selected={mode === "ahead"} className={mode === "ahead" ? "active" : ""} onClick={() => setMode("ahead")}>
+        <button type="button" role="tab" aria-selected={mode === "ahead"} className={mode === "ahead" ? "active" : ""} onClick={() => pick("ahead")}>
           Заранее · {byMode.ahead.length}
         </button>
-        <button type="button" role="tab" aria-selected={mode === "soon"} className={mode === "soon" ? "active" : ""} onClick={() => setMode("soon")}>
+        <button type="button" role="tab" aria-selected={mode === "soon"} className={mode === "soon" ? "active" : ""} onClick={() => pick("soon")}>
           <Flame width={16} height={16} /> Срочно · {byMode.soon.length}
         </button>
-        <button type="button" role="tab" aria-selected={mode === "all"} className={mode === "all" ? "active" : ""} onClick={() => setMode("all")}>
+        <button type="button" role="tab" aria-selected={mode === "all"} className={mode === "all" ? "active" : ""} onClick={() => pick("all")}>
           Все · {byMode.all.length}
         </button>
       </div>

@@ -184,7 +184,7 @@ async def test_previous_occupant_returns_by_booking_but_is_not_a_candidate(world
         pair = await uow.seats.with_duty(seat.id)
         assert employee is not None and pair is not None
         automatic = await world.container.staffing._engine.evaluate(uow, employee, *pair, automatic=True)
-        assert "F_OVERLAP" in automatic.excluded_by
+        assert "F_REPLACED" in automatic.excluded_by  # ADR 0018
         board = await world.container.staffing.board(
             uow, world.actor(world.guards[0]), start=FROZEN_NOW, end=FROZEN_NOW + timedelta(days=7)
         )

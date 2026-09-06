@@ -57,6 +57,8 @@ async def test_reports_content(world: World):
             by_employee[str(world.guards[0].id)]["extra_shifts"] == 1
             and by_employee[str(world.guards[0].id)]["paid_minutes"] == 1320
             and by_employee[str(world.guards[0].id)]["employee_name"] == world.guards[0].full_name
+            and by_employee[str(world.guards[0].id)]["norm_minutes"] is None  # ADR 0020: календарь не загружен
+            and by_employee[str(world.guards[0].id)]["delta_minutes"] is None
         )
         xlsx = world.container.reporting.hours_xlsx(hours)
         assert xlsx[:2] == b"PK"
@@ -149,6 +151,7 @@ async def test_cron_jobs_end_to_end(world: World):
     assert await jobs.load_calendar_norms(world.container, path=str(norms_path)) == 2
     async with world.container.uow(bypass_rls=True) as uow:
         assert await uow.calendar_norms.norm_minutes("RU", 2026, [9]) == 10560
+        assert await uow.calendar_norms.norm_minutes("RU", 2027, [1]) is None
 
 
 def test_cron_cli_parser():

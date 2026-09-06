@@ -12,12 +12,10 @@ import { MonthCalendar, describeSummary, monthGrid, summarize } from "../compone
 import { ConfirmSheet } from "../components/ConfirmSheet";
 import { DeclineSheet } from "../components/DeclineSheet";
 import { EmptyState, Skeleton } from "../components/EmptyState";
-import { BottomSheet } from "../lib/sheet";
 import type { Subordinate } from "./Subordinates";
+import { AssignSheet, type Person } from "../components/AssignSheet";
 
 type Pending = { kind: "no_show"; seat: Seat } | { kind: "cancel"; seat: Seat } | { kind: "absence"; seat: Seat } | { kind: "assign"; seat: Seat } | null;
-/** Кого можно назначить: администратору — всех сотрудников, командиру — состав своих команд (ADR 0016). */
-interface Person { employee_id: string; full_name: string; is_schedulable: boolean; status: string }
 
 export default function TeamSchedule({ me }: { me: Me }) {
   const { seatLink } = useCabinet();
@@ -77,7 +75,8 @@ export default function TeamSchedule({ me }: { me: Me }) {
   const now = Date.now();
   return (
     <>
-      <h1>Наряды</h1>
+      <h1 style={{ marginBottom: manages ? undefined : 4 }}>{manages ? "Наряды" : "Наряды команды"}</h1>
+      {!manages && <p className="meta">Посты команд, которыми вы командуете: люди по местам и действия по каждому.</p>}
       <ErrorText error={seats.error} />
       <MonthCalendar month={month} today={today} onMonthChange={setMonth} selected={selected} onSelect={setSelected} summaries={summaries} loading={seats.isLoading} />
       {selected && (
@@ -112,7 +111,7 @@ export default function TeamSchedule({ me }: { me: Me }) {
                         </>
                       )}
                       {vacant && <button onClick={() => setPending({ kind: "assign", seat })}>Назначить</button>}
-                      {st === "open" && <button className="secondary" onClick={() => startSearch.mutate(seat)} disabled={startSearch.isPending}>Искать замену</button>}
+                      {(st === "open" || st === "escalated") && <button className="secondary" onClick={() => startSearch.mutate(seat)} disabled={startSearch.isPending}>{st === "escalated" ? "Искать снова" : "Искать замену"}</button>}
                       {manages && seat.duty.status === "planned" && (
                         <button className="ghost" onClick={() => setPending({ kind: "cancel", seat })}>Отменить наряд</button>
                       )}
@@ -155,36 +154,11 @@ export default function TeamSchedule({ me }: { me: Me }) {
       <AssignSheet
         open={pending?.kind === "assign"}
         staff={staff.data}
+        seatId={pending?.kind === "assign" ? pending.seat.seat_id : undefined}
         busy={assign.isPending}
         onClose={() => setPending(null)}
         onSubmit={(employeeId, comment) => pending?.kind === "assign" && assign.mutate({ seat: pending.seat, employeeId, comment })}
       />
     </>
-  );
-}
-
-function AssignSheet({ open, staff, busy, onClose, onSubmit }: { open: boolean; staff?: Person[]; busy?: boolean; onClose: () => void; onSubmit: (employeeId: string, comment: string) => void }) {
-  const [employeeId, setEmployeeId] = useState("");
-  const [comment, setComment] = useState("");
-  const [query, setQuery] = useState("");
-  const options = (staff ?? []).filter((s) => s.is_schedulable && s.status === "active" && s.full_name.toLowerCase().includes(query.toLowerCase()));
-  return (
-    <BottomSheet open={open} title="Назначить сотрудника" onClose={onClose}>
-      {staff ? (
-        <>
-          <input placeholder="Поиск по имени" value={query} onChange={(e) => setQuery(e.target.value)} style={{ width: "100%", marginBottom: 8 }} />
-          <div className="reasons" style={{ maxHeight: "40vh", overflowY: "auto" }}>
-            {options.map((s) => (
-              <button key={s.employee_id} type="button" className={s.employee_id === employeeId ? "active" : ""} onClick={() => setEmployeeId(s.employee_id)}>{s.full_name}</button>
-            ))}
-            {options.length === 0 && <p className="meta">Никого не найдено.</p>}
-          </div>
-        </>
-      ) : (
-        <p className="meta">Загружаем список сотрудников…</p>
-      )}
-      <label style={{ marginTop: 8 }}>Комментарий, если есть предупреждения правил<input value={comment} onChange={(e) => setComment(e.target.value)} /></label>
-      <button className="lg block" style={{ marginTop: 12 }} disabled={!employeeId || busy} onClick={() => onSubmit(employeeId, comment)}>Назначить</button>
-    </BottomSheet>
   );
 }

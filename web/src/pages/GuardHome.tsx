@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { api, type ApiError, type Me, type Seat } from "../lib/api";
 import { useCabinet, useOrgTz } from "../lib/cabinet";
 import { useToast } from "../lib/toast";
-import { keyLabel, durationMinutes, hoursOf, isNight, nightMinutes, monthName } from "../lib/format";
+import { keyLabel, durationMinutes, hoursOf, isNight, nightMinutes, monthName, timeHM } from "../lib/format";
 import { addDaysKey, dayKey, monthKey, todayKey, type DayKey } from "../lib/tz";
 import { HeroShift } from "../components/HeroShift";
 import { ShiftCard } from "../components/ShiftCard";
@@ -19,12 +19,13 @@ const ACTIVE = new Set(["planned", "confirmed"]);
 const COUNTED = new Set(["planned", "confirmed", "completed"]);
 /** ADR 0015: свой отказ — место без сотрудника с записью absence; пока оно свободно, можно вернуться. */
 const declinedOf = (s: Seat) => s.absence !== null && s.version.employee_id === null;
+const SEAT_NOTE: Record<string, string> = { open: "Место пока свободно", searching: "Место свободно, идёт поиск замены", escalated: "Место свободно, передано командиру" };
 
 export default function GuardHome({ me }: { me: Me }) {
   const navigate = useNavigate();
   const toast = useToast();
   const queryClient = useQueryClient();
-  const { seatLink } = useCabinet();
+  const { seatLink, base } = useCabinet();
   const tz = useOrgTz();
   const today = todayKey(tz);
   const thisMonth = monthKey(today);
@@ -103,19 +104,25 @@ export default function GuardHome({ me }: { me: Me }) {
 
   return (
     <>
-      <h1>Привет, {me.full_name.split(" ")[0]}</h1>
+      <h1 style={{ marginBottom: 2 }}>Привет, {me.full_name}</h1>
+      <p className="meta" style={{ marginTop: 0 }}>{[me.login, me.organization_name].filter(Boolean).join(" · ")}</p>
       {seats.isLoading && <Skeleton count={3} />}
       {next && (
         <HeroShift seat={next} busy={confirm.isPending || decline.isPending} onConfirm={() => confirm.mutate(next)} onDecline={() => setDeclining(next)} />
       )}
       {!seats.isLoading && !next && (
-        <EmptyState icon="shield" title="Смен впереди нет" text="Загляните в «Замены»: внеплановые смены коллег можно взять в одно касание." />
+        <EmptyState
+          icon="shield"
+          title="Смен впереди нет"
+          text="Внеплановые смены коллег можно взять в одно касание."
+          action={<button onClick={() => navigate(`${base}/replacements`)}>Открыть замены</button>}
+        />
       )}
       <div className="between" style={{ marginBottom: 8 }}>
         <h2 style={{ margin: 0 }}>{view === "week" ? "Ближайшая неделя" : "Календарь"}</h2>
         <div className="segment view-toggle" role="tablist">
-          <button type="button" className={view === "week" ? "active" : ""} onClick={() => setView("week")}>Неделя</button>
-          <button type="button" className={view === "month" ? "active" : ""} onClick={() => setView("month")}>Месяц</button>
+          <button type="button" role="tab" aria-selected={view === "week"} className={view === "week" ? "active" : ""} onClick={() => setView("week")}>Неделя</button>
+          <button type="button" role="tab" aria-selected={view === "month"} className={view === "month" ? "active" : ""} onClick={() => setView("month")}>Месяц</button>
         </div>
       </div>
       {view === "week" ? (
@@ -124,6 +131,7 @@ export default function GuardHome({ me }: { me: Me }) {
         <MonthCalendar month={month} today={today} onMonthChange={setMonth} selected={selected} onSelect={(d) => setSelected(selected === d ? null : d)} mine={mineByDay} compact loading={seats.isLoading} />
       )}
       {selected && groups.length === 0 && <EmptyState title="В этот день смен нет" />}
+      {next && !selected && groups.length > 0 && <h2 className="section">Остальные смены</h2>}
       {groups.map(([label, items]) => (
         <section key={label}>
           <h2>{label}</h2>
@@ -134,7 +142,9 @@ export default function GuardHome({ me }: { me: Me }) {
                 {declinedOf(seat) && seat.absence && (
                   <p className="meta declined-note">
                     Вы отказались: {REASON_TEXT[seat.absence.reason_code] ?? seat.absence.reason_code}.{" "}
-                    {future ? "Вернуться можно, пока место свободно." : "Смена уже началась."}
+                    {future
+                      ? `${SEAT_NOTE[seat.version.status] ?? "Место свободно"}; вернуться можно до ${timeHM(seat.duty.starts_at, seat.duty.timezone)} (${keyLabel(dayOf(seat), today).toLowerCase()}).`
+                      : "Смена уже началась."}
                   </p>
                 )}
                 {declinedOf(seat) && future && (

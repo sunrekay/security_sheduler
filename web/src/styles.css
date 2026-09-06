@@ -292,3 +292,36 @@ header.top .bell .dot { position: absolute; top: -4px; right: -4px; min-width: 1
 .cand .row { gap: 6px; }
 button.clearance { min-height: 36px; padding: 6px 12px; font-size: 14px; border-radius: 10px; white-space: nowrap; }  /* допуск как переключатель в таблице сотрудников */
 button.clearance svg { width: 16px; height: 16px; }
+label.date-field { display: grid; gap: 6px; }
+.date-btn { width: 100%; justify-content: flex-start; font-weight: 600; min-height: 48px; }  /* выбор даты нашим календарём */
+.row.dates > label { flex: 1 1 140px; }
+label.check { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+label.check input { width: 22px; height: 22px; }
+.cand-group { font-size: 14px; color: var(--ink-2); margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+button.inline { min-height: 0; padding: 0 4px; font-size: inherit; text-decoration: underline; color: var(--brand); }
+
+/* --- шторка как диалог: заголовок с кнопкой «Закрыть» */
+.sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sheet-head h2 { margin: 0; }
+.sheet .close { width: 40px; height: 40px; padding: 0; flex: none; }
+.empty .action { margin-top: 12px; }
+h2.section { margin-top: 18px; }
+.skeleton.title { height: 30px; width: 55%; margin-bottom: 14px; }
+nav.tabbar.placeholder { background: var(--surface); }
+.notice:not(.read) { border-left: 3px solid var(--brand); }
+.notice.read { opacity: .8; }
+.notice.read .t { font-weight: 600; color: var(--ink-2); }
+
+/* --- сводка подчинённого (ADR 0022) */
+.card.summary .load-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin: 10px 0 6px; }
+.card.summary .load-bar i { display: block; height: 100%; background: var(--ok); border-radius: 4px; }
+.card.summary .load-bar i.warn { background: var(--warn); }
+.card.summary .load-bar i.bad { background: var(--bad); }
+.card.summary .facts-grid { display: grid; gap: 10px; margin-top: 12px; }
+.card.summary .facts-grid > div { display: grid; gap: 2px; }
+.card.summary strong.bad { color: var(--bad); }
+.badges { margin-top: 6px; gap: 6px; }
+.assignable .person-row { width: 100%; display: grid; justify-items: start; gap: 4px; text-align: left; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 6px; font-weight: 600; }
+.assignable .person-row.active { border-color: var(--brand); background: var(--brand-soft); }
+.assignable .person-row:disabled { opacity: .55; }
+.assignable .person-row .row { gap: 6px; }

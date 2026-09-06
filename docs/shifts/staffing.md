@@ -72,6 +72,7 @@ stateDiagram-v2
 | `searching` | `open` | остановка поиска | `manual` | командир, администратор |
 | `open`, `searching`, `escalated` | `planned`/`confirmed` | бронирование; принятое предложение; назначение | `booking`/`outreach`/`manual` | сотрудник, командир, администратор |
 | `searching` | `escalated` | кандидаты исчерпаны; наступил `cutoff_at` | `system` | система |
+| `escalated` | `searching` | повторный поиск: кнопка «искать снова», новый поиск со сроком по ADR 0020 (ADR 0021) | `manual` | командир, администратор |
 | `planned`, `confirmed` | `completed`/`no_show` | факт выхода, не раньше `starts_at` | `attendance` | командир, администратор |
 | `planned`, `confirmed` | `completed` | автозакрытие через `attendance_auto_complete_hours` после `ends_at`, если настройка задана | `system` | система |
 | `no_show` | `open` | запрос замены на остаток, если до `ends_at` ≥ 60 мин | `manual` | командир, администратор |
@@ -81,7 +82,9 @@ stateDiagram-v2
 выполняется в той же транзакции, что и вызвавшее его изменение, только для мест с `starts_at` в
 будущем; `reason_code` — соответственно `schedule_ended`, `team_change`, `on_leave`/`suspended`/`dismissed`,
 `clearance_revoked`. Возврат статуса `active` мест не восстанавливает: генерация заполняет только
-ещё не созданные места.
+ещё не созданные места. Исключение — допуск: повторная выдача возвращает сотрудника на будущие места объекта,
+открытые именно отзывом допуска и ещё свободные, версией `manual` с закрытием поиска
+([ADR 0019](../adr/0019-clearance-regrant-restores-seats.md)).
 
 Терминальные статусы: `completed`, `cancelled`. `no_show` допускает единственный переход — в
 `open`. Версия замены на остаток несёт `effective_from` = момент открытия; оплачиваемые минуты

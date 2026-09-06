@@ -11,7 +11,7 @@ from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 
-from src.db import enums as e
+from src.db import enums as e, models as m
 from src.db.uow import ShiftsUnitOfWork
 from src.exceptions import AlreadyExistsError, DomainValidationError, ForbiddenError
 
@@ -49,10 +49,32 @@ async def commanded_resource_ids(uow: ShiftsUnitOfWork, actor: Actor) -> set[UUI
     return set(await uow.resources.ids_of_teams(team_ids))
 
 
-async def require_resource_scope(uow: ShiftsUnitOfWork, actor: Actor, resource_id: UUID) -> None:
-    scope = await commanded_resource_ids(uow, actor)
-    if scope is not None and resource_id not in scope:
-        raise ForbiddenError("ресурс вне области командира")
+async def subordinate_ids(uow: ShiftsUnitOfWork, actor: Actor) -> set[UUID] | None:
+    """None — вся организация (admin/owner); иначе сотрудники команд, которыми командует актор (ADR 0021)."""
+    if actor.is_admin:
+        return None
+    team_ids = await uow.teams.commanded_by(actor.employee_id)
+    out: set[UUID] = set()
+    for team_id in team_ids:
+        out |= {member.employee_id for member in await uow.team_members.members_of(team_id)}
+    out.discard(actor.employee_id)
+    return out
+
+
+async def require_seat_scope(uow: ShiftsUnitOfWork, actor: Actor, seat: m.Seat, duty: m.Duty) -> None:
+    """Место в области командира: пост его команды, либо его подчинённый на месте (текущий или последний у
+    свободного места) — ADR 0021."""
+    resources = await commanded_resource_ids(uow, actor)
+    if resources is None or duty.resource_id in resources:
+        return
+    people = await subordinate_ids(uow, actor) or set()
+    if seat.current_employee_id in people:
+        return
+    if seat.current_employee_id is None:
+        last = await uow.versions.last_employee_of({seat.id})
+        if last.get(seat.id) in people:
+            return
+    raise ForbiddenError("место вне области командира")
 
 
 async def require_team_scope(uow: ShiftsUnitOfWork, actor: Actor, team_id: UUID) -> None:

@@ -134,6 +134,41 @@ export interface Search {
   timezone: string | null;
   replaced_employee_name: string | null;
   candidates_total: number;
+  assigned_employee_id: string | null; // ADR 0018: кто взял смену у закрытого поиска
+  assigned_employee_name: string | null;
+  candidates_eligible: number; // ADR 0020: подходят / с предупреждениями / исключены
+  candidates_warned: number;
+  candidates_excluded: number;
+  iteration: number; // порядковый номер поиска по месту
+  seat_status: SeatStatus | null;
+  current_search_id: string | null; // активный поиск по месту, если это другой поиск
+}
+
+/** ADR 0022: сводка сотрудника для карточки подчинённого. */
+export interface EmployeeSummary {
+  employee_id: string;
+  period_start: string;
+  period_end: string;
+  paid_minutes: number;
+  norm_minutes: number | null;
+  load_percent: number | null;
+  extra_shifts: number;
+  absences: number;
+  absences_under_2h: number;
+  no_shows: number;
+  last_absence_at: string | null;
+  next_confirmation: { seat_id: string; starts_at: string; due_at: string } | null;
+  declined_open: number;
+  unconfirmed_soon: number;
+}
+/** ADR 0022: кандидат на ручное назначение с результатом правил для этого места. */
+export interface Assignable {
+  employee_id: string;
+  full_name: string;
+  eligible: boolean;
+  excluded_by: string[];
+  warnings: string[];
+  rest_before_minutes: number | null;
 }
 
 export interface Employee {
@@ -162,16 +197,6 @@ export interface Notification {
   read_at: string | null;
 }
 
-export const STATUS_LABEL: Record<SeatStatus, string> = {
-  planned: "запланировано",
-  confirmed: "подтверждено",
-  open: "открыто",
-  searching: "идёт поиск",
-  escalated: "эскалировано",
-  completed: "отработано",
-  no_show: "не вышел",
-  cancelled: "отменено",
-};
 
 export const ROLE_LABEL: Record<Role, string> = { owner: "владелец", admin: "администратор", commander: "командир", guard: "охранник" };
 

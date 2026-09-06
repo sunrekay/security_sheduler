@@ -71,7 +71,8 @@ async def test_confirmation_unreachable_then_deadline_no_answer(world: World):
         assert e.NotificationKind.UNCONFIRMED in {n.kind for n in commander_feed}
 
 
-async def test_search_opened_after_cutoff_escalates_immediately(world: World):
+async def test_search_opened_after_cutoff_stays_active_and_warns_commander(world: World):
+    """ADR 0020: срок уже наступил — поиск идёт до начала смены, командир получает уведомление сразу."""
     admin, commander = world.actor(world.admin), world.actor(world.commander)
     async with world.uow() as uow:
         await world.container.tenancy.update_settings(
@@ -81,18 +82,22 @@ async def test_search_opened_after_cutoff_escalates_immediately(world: World):
                 urgent_lead_hours=60, escalate_before_hours=48, updated_by=admin.employee_id
             ),
         )
-    _, seat = await world.duty(days_ahead(1))
+    duty, seat = await world.duty(days_ahead(1))
     started = await seats_router.start_search(seat.id, commander, factory(world, commander), world.container)
-    assert started.cutoff_at < FROZEN_NOW
+    assert started.cutoff_at == duty.starts_at and started.urgent is True
     async with world.uow() as uow:
         await world.container.outreach.on_search_opened(uow, started.search_id)
+        await world.container.outreach.on_escalation_raised(uow, started.search_id)
     async with world.uow() as uow:
         search = await uow.searches.get_by_id(started.search_id)
-        assert search is not None and search.state is e.SearchState.ESCALATED
+        assert search is not None and search.state is e.SearchState.ACTIVE
         refreshed = await uow.seats.get_by_id(seat.id)
-        assert refreshed is not None and refreshed.current_status is e.SeatStatus.ESCALATED
-        with pytest.raises(SeatStateConflictError):
-            await world.container.outreach.stop_search(uow, commander, started.search_id)
+        assert refreshed is not None and refreshed.current_status is e.SeatStatus.SEARCHING
+        feed = await world.container.notifications.feed(uow, commander, unread_only=True, limit=10)
+        warned = [n for n in feed if n.kind is e.NotificationKind.ESCALATION]
+        assert warned and warned[0].template_params["search_active"] == "yes"
+        stopped = await world.container.outreach.stop_search(uow, commander, started.search_id)
+        assert stopped.state is e.SearchState.CANCELLED
 
 
 async def test_commander_without_resources_sees_nothing(world: World):
@@ -169,11 +174,12 @@ async def test_no_show_remainder_paid_proportionally_and_reported(world: World):
     async with world.uow() as uow:
         search = await uow.searches.active_for_seat(running.id)
         assert search is not None
-        await world.container.outreach.on_search_opened(uow, search.id)  # cutoff уже прошёл: сразу эскалация
+        await world.container.outreach.on_search_opened(uow, search.id)  # смена идёт: поиск до её конца (ADR 0020)
         assert all(not c.in_team for c in await uow.candidates.for_search(search.id))
-        escalated = await uow.seats.get_by_id(running.id)
-        assert escalated is not None and escalated.current_status is e.SeatStatus.ESCALATED
-        current = await uow.versions.get_by_id(escalated.current_version_id)
+        searching = await uow.seats.get_by_id(running.id)
+        assert searching is not None and searching.current_status is e.SeatStatus.SEARCHING
+        assert search.cutoff_at > FROZEN_NOW
+        current = await uow.versions.get_by_id(searching.current_version_id)
         assert current is not None
     assigned = await seats_router.assign(
         running.id,
@@ -452,8 +458,11 @@ async def test_subordinates_and_employee_schedule_scope(world: World):
     _, seat = await world.duty(days_ahead(2), employee=world.guards[0])
     frm, to = days_ahead(0), days_ahead(5)
 
+    async with world.uow() as uow:  # командир в составе своей команды — не свой подчинённый
+        await world.container.tenancy.add_member(uow, admin, world.team.id, world.commander.id)
     rows = await me_router.subordinates(commander, factory(world, commander), world.container)
     assert {r.full_name for r in rows} >= {"Охранник 1", "Охранник 2"} and rows[0].team_name == "Команда А"
+    assert world.commander.id not in {r.employee_id for r in rows}
     everyone = await me_router.subordinates(admin, factory(world, admin), world.container)
     assert {r.employee_id for r in everyone} >= {world.guards[0].id}
     with pytest.raises(ForbiddenError):

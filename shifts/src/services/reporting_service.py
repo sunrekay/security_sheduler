@@ -246,7 +246,9 @@ class ReportingService:
         names = await uow.employees.names_of(set(rows))
         for employee_id, row in rows.items():
             row["employee_name"] = names.get(employee_id)
-            row["delta_minutes"] = row["paid_minutes"] - row["norm_minutes"]
+            row["delta_minutes"] = (
+                row["paid_minutes"] - norm if norm is not None else None
+            )  # ADR 0020: без календаря — null
         return sorted(rows.values(), key=lambda r: r["employee_id"])
 
     @staticmethod
@@ -271,8 +273,8 @@ class ReportingService:
                     row["paid_minutes"],
                     row["night_minutes"],
                     row["extra_shifts"],
-                    row["norm_minutes"],
-                    row["delta_minutes"],
+                    row["norm_minutes"] if row["norm_minutes"] is not None else "",
+                    row["delta_minutes"] if row["delta_minutes"] is not None else "",
                 ]
             )
         buffer = BytesIO()
