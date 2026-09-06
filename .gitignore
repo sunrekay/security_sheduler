@@ -9,6 +9,10 @@ web/.env.*
 # Dev-PKI (scripts/gen-dev-pki.sh) — ключи не коммитим
 deploy/tls/
 
+# Окружение cron-контейнера с секретами: генерируется при старте, в репозиторий не попадает
+shifts/cron.env
+**/cron.env
+
 # Python (uv, pytest, mypy, ruff, coverage); uv.lock — коммитим
 **/.venv/
 **/__pycache__/
