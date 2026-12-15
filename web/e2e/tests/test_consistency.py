@@ -1,4 +1,5 @@
-from urllib.parse import urlsplit
+from datetime import date
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from playwright.sync_api import Page, expect
@@ -49,7 +50,7 @@ def test_schedule_matches_assignments(logged_in: Page, base_url: str) -> None:
     assert templates.value.ok and assignments.value.ok
     expect(page.get_by_role("heading", name="Назначения")).to_be_visible()
     expect(page.locator("main tbody tr")).to_have_count(len(assignments.value.json()))
-    expect(page.get_by_label("Шаблон", exact=True).locator("option")).to_have_count(
+    expect(page.get_by_role("combobox", name="Шаблон").locator("option")).to_have_count(
         len(templates.value.json()) + 1
     )
 
@@ -75,3 +76,23 @@ def test_team_selection_matches_resources(logged_in: Page, base_url: str) -> Non
         expect(
             page.get_by_role("button", name="Закрепить ресурсы").nth(i)
         ).to_be_disabled()
+
+
+def test_owner_report_ranges_include_both_dates(logged_in: Page, base_url: str) -> None:
+    page = logged_in
+    cabinet(page, "owner")
+    reports = f"{base_url}/api/v1/reports"
+    with (
+        page.expect_response(f"{reports}/staffing?*") as week,
+        page.expect_response(f"{reports}/absences?*") as absences,
+        page.expect_response(f"{reports}/searches?*") as searches,
+    ):
+        page.goto(f"{base_url}/owner")
+    with page.expect_response(f"{reports}/staffing?*") as summary:
+        page.goto(f"{base_url}/owner/reports")
+    for result, days in ((week, 7), (absences, 14), (searches, 14), (summary, 14)):
+        assert result.value.ok
+        params = parse_qs(urlsplit(result.value.url).query)
+        start = date.fromisoformat(params["from"][0])
+        end = date.fromisoformat(params["to"][0])
+        assert (end - start).days + 1 == days
