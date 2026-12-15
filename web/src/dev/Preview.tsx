@@ -21,10 +21,10 @@ const transport: Transport = async <T,>(method: string, path: string, body?: unk
   if (route === "/sites") return sites as T;
   if (route === "/resources") return resources as T;
   if (/^\/resources\/[^/]+\/windows$/.test(route)) return windows as T;
-  if (route === "/schedule/templates") return templates as T;
-  if (route === "/schedule/assignments") return assignments as T;
-  if (route === "/settings") return settings as T;
-  if (route === "/settings/policy") return policy as T;
+  if (route === "/schedule-templates") return templates as T;
+  if (route === "/schedule-assignments") return assignments as T;
+  if (route === "/organization/settings") return settings as T;
+  if (route === "/organization/labor-policy") return policy as T;
   if (route === "/teams") return teams as T;
   if (/^\/teams\/[^/]+\/members$/.test(route)) return members as T;
   if (route === "/duties") return duties as T;

@@ -12,8 +12,9 @@ type Row = Record<string, string | number | null>;
 export default function OwnerDashboard() {
   const { base } = useCabinet();
   const today = todayKey(useOrgTz());
-  const ahead = { from: today, to: addDaysKey(today, 7) };
-  const behind = { from: addDaysKey(today, -14), to: today };
+  // Обе даты входят в период отчёта, включая сегодняшний день.
+  const ahead = { from: today, to: addDaysKey(today, 6) };
+  const behind = { from: addDaysKey(today, -13), to: today };
   const staffing = useQuery({ queryKey: ["r-staffing", ahead], queryFn: () => api.get<Row[]>(`/reports/staffing?from=${ahead.from}&to=${ahead.to}`) });
   const absences = useQuery({ queryKey: ["r-absences", behind], queryFn: () => api.get<Row[]>(`/reports/absences?from=${behind.from}&to=${behind.to}`) });
   const searches = useQuery({ queryKey: ["r-searches", behind], queryFn: () => api.get<Row>(`/reports/searches?from=${behind.from}&to=${behind.to}`) });

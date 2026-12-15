@@ -141,3 +141,11 @@ def test_policy_from_model_roundtrip():
 
     policy = RulePolicy.from_model(Model())  # type: ignore[arg-type]
     assert policy.rest_mode is e.RuleMode.BLOCK and policy.adjacent_gap_minutes == 30
+
+
+def test_norm_uses_paid_minutes_but_rest_uses_full_window():
+    shift = Window(DUTY.starts_at, DUTY.ends_at, paid_minutes=660)
+    neighbor = Window(DUTY.ends_at, DUTY.ends_at + timedelta(hours=12))
+    context = ctx(period_paid_minutes=9000, period_norm_minutes=9660, neighbors=(neighbor,))
+    result = evaluate_rules(RulePolicy(), context, shift, automatic=False)
+    assert "R_PERIOD_NORM" not in result.warnings and "R_ADJACENT" in result.blocked_by

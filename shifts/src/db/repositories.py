@@ -8,17 +8,12 @@ from uuid import UUID
 
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import aliased
 
 from sched_services.database import BaseRepository
 from src.db import dto, enums as e, models as m
+from src.shift_time import prorated_paid_minutes
 
-NON_TERMINAL = (
-    e.SeatStatus.PLANNED,
-    e.SeatStatus.CONFIRMED,
-    e.SeatStatus.OPEN,
-    e.SeatStatus.SEARCHING,
-    e.SeatStatus.ESCALATED,
-)
 OCCUPIED = (e.SeatStatus.PLANNED, e.SeatStatus.CONFIRMED)
 OPEN_STATUSES = (e.SeatStatus.OPEN, e.SeatStatus.SEARCHING, e.SeatStatus.ESCALATED)
 
@@ -44,11 +39,13 @@ class LaborPolicyRepository(BaseRepository[m.LaborPolicy, dto.CreateLaborPolicyD
 class CalendarNormRepository(BaseRepository[m.CalendarNorm, dto.CreateCalendarNormDTO, dto.UpdateCalendarNormDTO]):
     model = m.CalendarNorm
 
-    async def norm_minutes(self, country: str, year: int, months: list[int]) -> int:
-        stmt = select(func.coalesce(func.sum(m.CalendarNorm.norm_minutes), 0)).where(
-            m.CalendarNorm.country == country, m.CalendarNorm.year == year, m.CalendarNorm.month.in_(months)
+    async def norm_minutes(self, country: str, year: int, months: list[int]) -> int | None:
+        stmt = (
+            select(func.sum(m.CalendarNorm.norm_minutes))
+            .where(m.CalendarNorm.country == country, m.CalendarNorm.year == year, m.CalendarNorm.month.in_(months))
+            .having(func.count() == len(months))
         )
-        return int((await self._session.execute(stmt)).scalar_one())
+        return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def upsert(self, item: dto.CreateCalendarNormDTO) -> None:
         stmt = pg_insert(m.CalendarNorm).values(**item.model_dump())
@@ -300,6 +297,7 @@ class SeatRepository(BaseRepository[m.Seat, dto.CreateSeatDTO, dto.UpdateSeatDTO
         *,
         start: datetime,
         end: datetime,
+        overlap: bool = False,
         statuses: tuple[e.SeatStatus, ...] | None = None,
         employee_id: UUID | None = None,
         resource_ids: list[UUID] | None = None,
@@ -307,7 +305,11 @@ class SeatRepository(BaseRepository[m.Seat, dto.CreateSeatDTO, dto.UpdateSeatDTO
         stmt = (
             select(m.Seat, m.Duty)
             .join(m.Duty, m.Duty.id == m.Seat.duty_id)
-            .where(m.Seat.organization_id == organization_id, m.Duty.starts_at >= start, m.Duty.starts_at < end)
+            .where(
+                m.Seat.organization_id == organization_id,
+                m.Duty.ends_at > start if overlap else m.Duty.starts_at >= start,
+                m.Duty.starts_at < end,
+            )
         )
         if statuses is not None:
             stmt = stmt.where(m.Seat.current_status.in_(statuses))
@@ -334,15 +336,17 @@ class SeatRepository(BaseRepository[m.Seat, dto.CreateSeatDTO, dto.UpdateSeatDTO
     async def occupied_windows(
         self, employee_id: UUID, start: datetime, end: datetime, *, exclude_seat_id: UUID | None = None
     ) -> list[tuple[UUID, datetime, datetime]]:
-        """Нетерминальные места сотрудника, пересекающие или соседствующие с окном [start, end)."""
+        """Занятость с учётом завершённых смен и фактического начала замены."""
         stmt = (
-            select(m.Seat.id, m.Duty.starts_at, m.Duty.ends_at)
+            select(m.Seat.id, func.greatest(m.Duty.starts_at, m.SeatVersion.effective_from), m.Duty.ends_at)
+            .select_from(m.Seat)
             .join(m.Duty, m.Duty.id == m.Seat.duty_id)
+            .join(m.SeatVersion, m.SeatVersion.id == m.Seat.current_version_id)
             .where(
                 m.Seat.current_employee_id == employee_id,
-                m.Seat.current_status.in_(NON_TERMINAL),
+                m.Seat.current_status.in_((*OCCUPIED, e.SeatStatus.COMPLETED)),
                 m.Duty.ends_at >= start,
-                m.Duty.starts_at <= end,
+                func.greatest(m.Duty.starts_at, m.SeatVersion.effective_from) <= end,
             )
         )
         if exclude_seat_id is not None:
@@ -394,13 +398,23 @@ class SeatVersionRepository(BaseRepository[m.SeatVersion, dto.CreateSeatVersionD
         )
         return set((await self._session.execute(stmt)).scalars().all())
 
-    async def last_employee_of(self, seat_ids: set[UUID]) -> dict[UUID, UUID]:
-        """Последний сотрудник каждого места по версиям: кого заменяет открытое место (ADR 0017)."""
+    async def replaced_by_search(self, search_ids: set[UUID]) -> dict[UUID, UUID]:
+        """Последний сотрудник до открытия каждого поиска, независимо от последующих назначений."""
+        opening = aliased(m.SeatVersion)
         stmt = (
-            select(m.SeatVersion.seat_id, m.SeatVersion.employee_id)
-            .where(m.SeatVersion.seat_id.in_(seat_ids), m.SeatVersion.employee_id.is_not(None))
-            .order_by(m.SeatVersion.seat_id, m.SeatVersion.version_no.desc())
-            .distinct(m.SeatVersion.seat_id)
+            select(opening.search_id, m.SeatVersion.employee_id)
+            .select_from(opening)
+            .join(
+                m.SeatVersion,
+                (m.SeatVersion.seat_id == opening.seat_id) & (m.SeatVersion.version_no < opening.version_no),
+            )
+            .where(
+                opening.search_id.in_(search_ids),
+                opening.status == e.SeatStatus.SEARCHING,
+                m.SeatVersion.employee_id.is_not(None),
+            )
+            .order_by(opening.search_id, m.SeatVersion.version_no.desc())
+            .distinct(opening.search_id)
         )
         return {row[0]: row[1] for row in (await self._session.execute(stmt)).all()}
 
@@ -426,11 +440,7 @@ class SeatVersionRepository(BaseRepository[m.SeatVersion, dto.CreateSeatVersionD
         minutes = 0
         extra = 0
         for starts_at, ends_at, paid, source, effective_from in (await self._session.execute(stmt)).all():
-            if effective_from is not None and effective_from > starts_at:
-                total = (ends_at - starts_at).total_seconds() / 60
-                minutes += int(paid * max(0.0, (ends_at - effective_from).total_seconds() / 60) / total)
-            else:
-                minutes += paid
+            minutes += prorated_paid_minutes(starts_at, ends_at, paid, effective_from)
             if source in (e.VersionSource.BOOKING, e.VersionSource.OUTREACH, e.VersionSource.MANUAL):
                 extra += 1
         return minutes, extra

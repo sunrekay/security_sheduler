@@ -41,7 +41,8 @@ async function request<T>(method: string, path: string, body?: unknown, raw = fa
     } catch {
       /* тело не JSON */
     }
-    throw new ApiError(response.status, payload.error?.code ?? "INTERNAL", payload.error?.message ?? response.statusText, payload.error?.details ?? {});
+    const message = payload.error?.message || response.statusText || `Ошибка запроса (HTTP ${response.status})`;
+    throw new ApiError(response.status, payload.error?.code ?? "INTERNAL", message, payload.error?.details ?? {});
   }
   if (raw) {
     return (await response.blob()) as unknown as T;

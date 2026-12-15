@@ -499,3 +499,25 @@ async def test_auto_complete_and_provision_duplicates(world: World):
             await world.container.tenancy.provision_organization(uow, slug="zarya", name="x", timezone="Europe/Moscow")
         with pytest.raises(DomainValidationError):
             await world.container.tenancy.provision_organization(uow, slug="new", name="x", timezone="Nowhere/City")
+
+
+async def test_regeneration_preserves_decline_without_false_conflict(world: World):
+    day = days_ahead(1)
+    await setup_schedule(world, ["D", "-"], day, world.guards[:1])
+    async with world.uow() as uow:
+        await world.container.staffing.generate_duties(uow, world.organization.id, day)
+        duty = await uow.duties.find(world.resource.id, day, "D")
+        (seat,) = await uow.seats.by_duty(duty.id)
+        opened, _ = await world.container.staffing.decline(
+            uow,
+            world.actor(world.guards[0]),
+            seat.id,
+            base_version_no=1,
+            reason_code=e.ReasonCode.SICK,
+            comment=None,
+        )
+    async with world.uow() as uow:
+        again = await world.container.staffing.generate_duties(uow, world.organization.id, day)
+        assert not again.conflicts and not again.seats_created
+        current = await uow.seats.get_by_id(seat.id)
+        assert current.current_employee_id is None and current.current_status == opened.version.status

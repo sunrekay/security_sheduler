@@ -113,7 +113,7 @@ class TenancyService:
         current = await uow.settings.get_by_id(actor.organization_id)
         assert current is not None  # noqa: S101  # создаются с организацией
         merged = {
-            **{k: getattr(current, k) for k in patch.model_fields if k != "updated_by"},
+            **{k: getattr(current, k) for k in type(patch).model_fields if k != "updated_by"},
             **patch.model_dump(exclude_unset=True),
         }
         if merged["confirmation_deadline_hours"] >= merged["confirmation_lead_hours"]:

@@ -5,7 +5,7 @@ import { ErrorText } from "../lib/ui";
 
 interface Team { team_id: string; name: string; commander_id: string; is_active: boolean }
 interface Member { employee_id: string; joined_at: string }
-interface Resource { resource_id: string; name: string; site_id: string; is_active: boolean }
+interface Resource { resource_id: string; name: string; site_id: string; team_id: string | null; is_active: boolean }
 
 export default function Teams({ me }: { me: Me }) {
   const isStaff = me.role === "admin" || me.role === "owner";
@@ -32,9 +32,9 @@ export default function Teams({ me }: { me: Me }) {
           <button type="submit">Создать</button>
         </form>
       )}
-      <ErrorText error={teams.error ?? create.error} />
+      <ErrorText error={teams.error ?? resources.error ?? staff.error ?? create.error} />
       {teams.data?.map((team) => (
-        <TeamCard key={team.team_id} team={team} staff={staff.data?.items ?? []} resources={resources.data ?? []} isStaff={isStaff} />
+        <TeamCard key={team.team_id} team={team} staff={staff.data?.items ?? []} resources={resources.isError ? [] : resources.data ?? []} isStaff={isStaff} />
       ))}
     </>
   );
@@ -46,8 +46,22 @@ function TeamCard({ team, staff, resources, isStaff }: { team: Team; staff: Empl
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["team-members", team.team_id] });
   const add = useMutation({ mutationFn: (employeeId: string) => api.post(`/teams/${team.team_id}/members/${employeeId}`), onSuccess: refresh });
   const remove = useMutation({ mutationFn: (employeeId: string) => api.del(`/teams/${team.team_id}/members/${employeeId}`), onSuccess: refresh });
-  const setResources = useMutation({ mutationFn: (ids: string[]) => api.put(`/teams/${team.team_id}/resources`, { resource_ids: ids }) });
-  const [picked, setPicked] = useState<string[]>([]);
+  const assigned = resources.filter((r) => r.team_id === team.team_id).map((r) => r.resource_id);
+  const [draft, setDraft] = useState<string[] | null>(null);
+  const picked = draft ?? assigned;
+  const changed = picked.length !== assigned.length || picked.some((id) => !assigned.includes(id));
+  const setResources = useMutation({
+    mutationFn: (ids: string[]) => api.put(`/teams/${team.team_id}/resources`, { resource_ids: ids }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["resources"] });
+      setDraft(null);
+    },
+  });
+  const saveResources = () => {
+    if (!changed || setResources.isPending) return;
+    if (!picked.length && !window.confirm(`Открепить все ресурсы от команды «${team.name}»?`)) return;
+    setResources.mutate(picked);
+  };
   const [candidate, setCandidate] = useState("");
   const memberIds = new Set(members.data?.map((m) => m.employee_id));
   return (
@@ -76,10 +90,10 @@ function TeamCard({ team, staff, resources, isStaff }: { team: Team; staff: Empl
       )}
       {isStaff && resources.length > 0 && (
         <div className="row">
-          <select multiple value={picked} onChange={(e) => setPicked([...e.target.selectedOptions].map((o) => o.value))}>
+          <select multiple aria-label="Ресурсы команды" disabled={setResources.isPending} value={picked} onChange={(e) => setDraft([...e.target.selectedOptions].map((o) => o.value))}>
             {resources.map((r) => <option key={r.resource_id} value={r.resource_id}>{r.name}</option>)}
           </select>
-          <button className="secondary" onClick={() => setResources.mutate(picked)}>Закрепить ресурсы</button>
+          <button className="secondary" disabled={!changed || setResources.isPending} onClick={saveResources}>Закрепить ресурсы</button>
         </div>
       )}
     </div>

@@ -24,6 +24,7 @@ from src.services.labor_rules import CandidateContext, Evaluation, RulePolicy, W
 from src.services.notification_matrix import is_reachable
 from src.services.notifications_service import NotificationService
 from src.services.schedule import week_bounds, zone
+from src.shift_time import prorated_paid_minutes
 
 NEIGHBOR_SPAN = timedelta(days=8)
 
@@ -77,6 +78,12 @@ def period_start_for(day: date, period: e.AccountingPeriod) -> date:
 def period_months(start: date, period: e.AccountingPeriod) -> list[int]:
     length = {e.AccountingPeriod.MONTH: 1, e.AccountingPeriod.QUARTER: 3, e.AccountingPeriod.YEAR: 12}[period]
     return [((start.month - 1 + i) % 12) + 1 for i in range(length)]
+
+
+def period_end_for(start: date, period: e.AccountingPeriod) -> date:
+    """Исключающая граница учётного периода в локальном календаре."""
+    years, month = divmod(start.month - 1 + len(period_months(start, period)), 12)
+    return date(start.year + years, month + 1, 1)
 
 
 class SeatEngine:
@@ -341,6 +348,7 @@ class SeatEngine:
             employee.id, duty.starts_at - NEIGHBOR_SPAN, duty.ends_at + NEIGHBOR_SPAN, exclude_seat_id=seat.id
         )
         history = await uow.versions.history(seat.id)
+        starts_at = max(duty.starts_at, history[-1].effective_from or duty.starts_at)
         previous_occupant = next(
             (
                 v.employee_id
@@ -351,7 +359,7 @@ class SeatEngine:
         )
         recipient = await self._notifications.recipient_for(uow, employee)
         workload = await uow.workloads.get_by_id(employee.id)
-        week_start, week_end = week_bounds(duty.starts_at, tz)
+        week_start, week_end = week_bounds(starts_at, tz)
         ctx = CandidateContext(
             status=employee.status,
             is_schedulable=employee.is_schedulable,
@@ -370,7 +378,8 @@ class SeatEngine:
         )
         policy_model = await uow.labor_policies.get_by_id(seat.organization_id)
         policy = RulePolicy.from_model(policy_model) if policy_model else RulePolicy()
-        return evaluate_rules(policy, ctx, Window(duty.starts_at, duty.ends_at), automatic=automatic)
+        paid = prorated_paid_minutes(duty.starts_at, duty.ends_at, duty.paid_minutes, starts_at)
+        return evaluate_rules(policy, ctx, Window(starts_at, duty.ends_at, paid), automatic=automatic)
 
     async def open_future_seats(
         self,
@@ -413,10 +422,12 @@ class SeatEngine:
         period_start = period_start_for(today, period)
         months = period_months(period_start, period)
         start_dt = datetime.combine(period_start, datetime.min.time(), tzinfo=tz)
-        end_dt = start_dt + timedelta(days=31 * len(months) + 3)
+        end_dt = datetime.combine(period_end_for(period_start, period), datetime.min.time(), tzinfo=tz)
         year_dt = datetime.combine(date(today.year, 1, 1), datetime.min.time(), tzinfo=tz)
         period_minutes, extra = await uow.versions.paid_minutes_for(employee_id, start_dt, end_dt)
-        year_minutes, _ = await uow.versions.paid_minutes_for(employee_id, year_dt, year_dt + timedelta(days=366))
+        year_minutes, _ = await uow.versions.paid_minutes_for(
+            employee_id, year_dt, year_dt.replace(year=today.year + 1)
+        )
         period_norm = await uow.calendar_norms.norm_minutes("RU", today.year, months)
         year_norm = await uow.calendar_norms.norm_minutes("RU", today.year, list(range(1, 13)))
         windows = await uow.seats.occupied_windows(employee_id, now - timedelta(days=60), now + timedelta(days=60))
@@ -427,9 +438,9 @@ class SeatEngine:
             "last_shift_end_at": max(past) if past else None,
             "next_shift_start_at": min(future) if future else None,
             "period_paid_minutes": period_minutes,
-            "period_norm_minutes": period_norm,
+            "period_norm_minutes": period_norm or 0,
             "year_paid_minutes": year_minutes,
-            "year_norm_minutes": year_norm,
+            "year_norm_minutes": year_norm or 0,
             "extra_shifts_in_period": extra,
         }
         if await uow.workloads.get_by_id(employee_id) is None:

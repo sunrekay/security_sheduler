@@ -15,6 +15,7 @@ class Window:
 
     starts_at: datetime
     ends_at: datetime
+    paid_minutes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,7 @@ def evaluate_rules(policy: RulePolicy, ctx: CandidateContext, duty: Window, *, a
     """Фильтры плюс правила ТК по режимам организации. block исключает, warn записывается, off не оценивается."""
     excluded = evaluate_filters(ctx, duty, automatic=automatic)
     rest_before, rest_after = _rests(ctx, duty)
-    duty_minutes = _minutes(duty.ends_at - duty.starts_at)
+    duty_minutes = duty.paid_minutes if duty.paid_minutes is not None else _minutes(duty.ends_at - duty.starts_at)
     violations: list[tuple[e.RuleCode, e.RuleMode]] = []
     gaps = [g for g in (rest_before, rest_after) if g is not None]
     if gaps and min(gaps) <= policy.adjacent_gap_minutes:

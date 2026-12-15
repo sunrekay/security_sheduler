@@ -49,10 +49,10 @@ export const subordinates = members.map((m) => {
   return { employee_id: e.employee_id, full_name: e.full_name, phone: e.phone, status: e.status, is_schedulable: e.is_schedulable, team_id: "t1", team_name: "Команда А", joined_at: m.joined_at };
 });
 export const settings = {
-  planning_horizon_days: 28, search_lead_hours: 72, confirmation_lead_hours: 18, confirmation_retry_hours: 3, confirmation_deadline_hours: 6,
-  board_stage_hours: 24, messenger_stage_hours: 2, voice_stage_hours: 1, urgent_threshold_hours: 6, quiet_hours_from: "22:00", quiet_hours_to: "07:00", auto_complete_after_hours: 2,
+  planning_horizon_days: 28, search_horizon_hours: 72, confirmation_lead_hours: 18, confirmation_retry_hours: 3, confirmation_deadline_hours: 6,
+  confirmation_max_attempts: 2, escalate_before_hours: 3, urgent_lead_hours: 6, quiet_hours_start: "22:00", quiet_hours_end: "07:00", attendance_auto_complete_hours: 2,
 };
-export const policy = { adjacent_mode: "block", rest_mode: "warn", min_rest_hours: 12, weekly_rest_mode: "warn", weekly_rest_hours: 42, period_norm_mode: "warn", overtime_cap_mode: "warn", overtime_cap_hours_year: 120, period_kind: "month" };
+export const policy = { adjacent_mode: "block", adjacent_gap_minutes: 0, rest_mode: "warn", min_rest_minutes: 720, weekly_rest_mode: "warn", weekly_rest_minutes: 2520, period_norm_mode: "warn", overtime_cap_mode: "warn", overtime_cap_minutes: 7200, accounting_period: "month" };
 export const duties: Seat[] = [...mine, ...open];
 export const searches: Search[] = open.filter((s) => s.replacement).map((s, i) => ({
   search_id: `srch-${i}`, seat_id: s.seat_id, state: "active", stage: "board", urgent: i === 0, opened_at: new Date(Date.now() - 3600000 * (i + 1)).toISOString(), cutoff_at: new Date(new Date(s.duty.starts_at).getTime() - 3 * 3600000).toISOString(), closed_at: null, close_reason: null,
@@ -78,7 +78,7 @@ export const reports = {
   absences: [{ employee_id: ids(12), employee_name: nameOf(ids(12)), absences: 2, under_2h: 0, "2h_12h": 1, over_12h: 1, reasons: { sick: 2 }, no_show: 0 }],
   searches: { total: 7, filled: 5, escalated: 1, cancelled: 1, active: 2, median_fill_seconds: 5400, p90_fill_seconds: 14400, urgent_median_fill_seconds: 2700, calls: 0, cost_kopecks: 0 },
   hours: [
-    { employee_id: guard.employee_id, employee_name: nameOf(guard.employee_id), shifts: 8, paid_minutes: 5280, night_minutes: 1920, norm_minutes: 10560, extra_shifts: 1, delta_minutes: -5280 },
-    { employee_id: ids(11), employee_name: nameOf(ids(11)), shifts: 7, paid_minutes: 4620, night_minutes: 1440, norm_minutes: 10560, extra_shifts: 0, delta_minutes: -5940 },
+    { employee_id: guard.employee_id, employee_name: nameOf(guard.employee_id), shifts: 8, shift_minutes: 5760, paid_minutes: 5280, night_minutes: 1920, norm_minutes: 10560, extra_shifts: 1, delta_minutes: -5280 },
+    { employee_id: ids(11), employee_name: nameOf(ids(11)), shifts: 7, shift_minutes: 5040, paid_minutes: 4620, night_minutes: 1440, norm_minutes: 10560, extra_shifts: 0, delta_minutes: -5940 },
   ],
 };

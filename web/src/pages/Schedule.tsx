@@ -11,25 +11,28 @@ interface Resource { resource_id: string; name: string }
 export default function Schedule() {
   const queryClient = useQueryClient();
   const today = todayKey(useOrgTz());
-  const templates = useQuery({ queryKey: ["templates"], queryFn: () => api.get<Template[]>("/schedule/templates") });
-  const assignments = useQuery({ queryKey: ["assignments"], queryFn: () => api.get<Assignment[]>("/schedule/assignments") });
+  const templates = useQuery({ queryKey: ["templates"], queryFn: () => api.get<Template[]>("/schedule-templates") });
+  const assignments = useQuery({ queryKey: ["assignments"], queryFn: () => api.get<Assignment[]>("/schedule-assignments") });
   const staff = useQuery({ queryKey: ["employees-all"], queryFn: () => api.get<{ items: Employee[] }>("/employees?limit=200") });
   const resources = useQuery({ queryKey: ["resources"], queryFn: () => api.get<Resource[]>("/resources") });
   const template = useForm({ name: "", cycle: "D,D,-,-" });
   const assignment = useForm({ employee_id: "", template_id: "", resource_id: "", anchor_date: today, valid_from: today });
   const createTemplate = useMutation({
-    mutationFn: () => api.post("/schedule/templates", { name: template.values.name, cycle: template.values.cycle.split(",").map((t) => t.trim()) }),
+    mutationFn: () => api.post("/schedule-templates", { name: template.values.name, cycle: template.values.cycle.split(",").map((t) => t.trim()) }),
     onSuccess: () => { template.reset(); queryClient.invalidateQueries({ queryKey: ["templates"] }); },
   });
   const createAssignment = useMutation({
-    mutationFn: () => api.post("/schedule/assignments", assignment.values),
+    mutationFn: () => api.post("/schedule-assignments", assignment.values),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assignments"] }),
   });
   const end = useMutation({
-    mutationFn: (id: string) => api.patch(`/schedule/assignments/${id}`, { valid_to: today }),
+    mutationFn: (id: string) => api.patch(`/schedule-assignments/${id}`, { valid_to: today }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["assignments"] }),
   });
   const name = (id: string) => staff.data?.items.find((s) => s.employee_id === id)?.full_name ?? id.slice(0, 8);
+  const loadError = templates.error ?? assignments.error ?? staff.error ?? resources.error;
+  if (loadError) return <><h1>График</h1><p>Не удалось загрузить график.</p><ErrorText error={loadError} /></>;
+  if (!templates.data || !assignments.data || !resources.data || !staff.data) return <p>Загружаем график…</p>;
   return (
     <>
       <h1>График</h1>
@@ -65,7 +68,7 @@ export default function Schedule() {
           <button type="submit">Назначить</button>
         </form>
       </div>
-      <ErrorText error={templates.error ?? assignments.error ?? createTemplate.error ?? createAssignment.error ?? end.error} />
+      <ErrorText error={createTemplate.error ?? createAssignment.error ?? end.error} />
       <h2>Назначения</h2>
       <div className="scroll">
         <table>

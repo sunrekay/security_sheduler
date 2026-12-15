@@ -492,7 +492,8 @@ class StaffingService:
                     now=now,
                 )
                 report.seats_created += 1
-            if waiting:
+            # После отказа или замены место уже существует. Конфликт зависит только от спроса по графику.
+            if len(employee_ids) > duty.required_headcount:
                 report.conflicts.append((resource_id, day))
                 await self._notifications.notify_roles(
                     uow,
@@ -567,7 +568,12 @@ class StaffingService:
             raise ForbiddenError("доска доступна сотрудникам в графике")
         employee = await uow.employees.get_by_id(actor.employee_id)
         assert employee is not None  # noqa: S101  # актор существует
-        pairs = await uow.seats.seats_with_duties(actor.organization_id, start=start, end=end, statuses=OPEN_STATUSES)
+        start = max(start, utc_now())
+        if start >= end:
+            return []
+        pairs = await uow.seats.seats_with_duties(
+            actor.organization_id, start=start, end=end, overlap=True, statuses=OPEN_STATUSES
+        )
         visible: list[tuple[m.Seat, m.Duty]] = []
         warnings: dict[UUID, list[str]] = {}
         for seat, duty in pairs:  # отмена наряда переводит места в cancelled — открытых у него нет

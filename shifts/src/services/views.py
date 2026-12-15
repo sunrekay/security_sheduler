@@ -81,7 +81,7 @@ class SearchView:
     starts_at: datetime
     ends_at: datetime
     timezone: str
-    replaced_employee_name: str | None  # последний сотрудник места; None — пост не был закрыт графиком
+    replaced_employee_name: str | None  # сотрудник места перед открытием поиска, None — пост не был закрыт графиком
     candidates_total: int
 
 
@@ -98,10 +98,11 @@ async def search_views(uow: ShiftsUnitOfWork, searches: list[m.Search]) -> list[
     seat_ids = {s.seat_id for s in searches}
     pairs = await uow.seats.with_duties_by_ids(seat_ids)
     duties = await duty_views(uow, [duty for _, duty in pairs.values()])
-    last = await uow.versions.last_employee_of(seat_ids)
+    search_ids = {s.id for s in searches}
+    last = await uow.versions.replaced_by_search(search_ids)
     names = await uow.employees.names_of(set(last.values()))
-    replaced = {seat_id: names.get(employee_id) for seat_id, employee_id in last.items()}
-    counts = await uow.candidates.count_by_search({s.id for s in searches})
+    replaced = {search_id: names.get(employee_id) for search_id, employee_id in last.items()}
+    counts = await uow.candidates.count_by_search(search_ids)
     out: list[SearchView] = []
     for s in searches:
         duty = duties[pairs[s.seat_id][1].id]  # FK: место и наряд есть всегда
@@ -122,7 +123,7 @@ async def search_views(uow: ShiftsUnitOfWork, searches: list[m.Search]) -> list[
                 starts_at=duty.starts_at,
                 ends_at=duty.ends_at,
                 timezone=duty.timezone,
-                replaced_employee_name=replaced.get(s.seat_id),
+                replaced_employee_name=replaced.get(s.id),
                 candidates_total=counts.get(s.id, 0),
             )
         )

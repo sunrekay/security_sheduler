@@ -20,7 +20,7 @@ from alembic.config import Config
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from prometheus_client import CollectorRegistry
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from sched_services.database import Base
@@ -32,7 +32,7 @@ from src.services.common import Actor
 WORKER = os.environ.get("PYTEST_XDIST_WORKER", "main")
 ISSUER = "https://kc.test/realms/shifts"
 AUDIENCE = "shifts-api"
-FROZEN_NOW = datetime(2026, 9, 8, 9, 0, tzinfo=UTC)  # понедельник 12:00 по Москве
+FROZEN_NOW = datetime(2026, 9, 8, 9, 0, tzinfo=UTC)  # вторник 12:00 по Москве
 TRUNCATE_SQL = "TRUNCATE " + ", ".join(t.name for t in reversed(Base.metadata.sorted_tables)) + " CASCADE"
 
 
@@ -180,7 +180,8 @@ async def container(jwks: Jwks) -> AsyncIterator[AppContainer]:
 
 
 @pytest.fixture
-def frozen_now(monkeypatch: pytest.MonkeyPatch) -> datetime:
+def frozen_now(monkeypatch: pytest.MonkeyPatch) -> Iterator[datetime]:
+    import src.cron.jobs as jobs
     import src.services.notifications_service as ns
     import src.services.outreach_service as osvc
     import src.services.seat_engine as se
@@ -189,9 +190,19 @@ def frozen_now(monkeypatch: pytest.MonkeyPatch) -> datetime:
     import src.worker.handlers as wh
     import src.worker.processor as wp
 
-    for module in (ns, osvc, se, ss, ts, wh, wp):
+    for module in (jobs, ns, osvc, se, ss, ts, wh, wp):
         monkeypatch.setattr(module, "utc_now", lambda: FROZEN_NOW)
-    return FROZEN_NOW
+
+    # Серверные DEFAULT now() в PostgreSQL иначе опережают часы тестового обработчика очереди.
+    def freeze_outbox(mapper, connection, target: m.OutboxEvent) -> None:
+        target.occurred_at = target.occurred_at or FROZEN_NOW
+        target.available_at = target.available_at or FROZEN_NOW
+
+    event.listen(m.OutboxEvent, "before_insert", freeze_outbox)
+    try:
+        yield FROZEN_NOW
+    finally:
+        event.remove(m.OutboxEvent, "before_insert", freeze_outbox)
 
 
 @dataclass

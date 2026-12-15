@@ -10,7 +10,7 @@ import { REASON_TEXT, SEARCH_REPORT_LABEL, formatReportValue, label } from "../c
 // Сводки словами (ADR 0016): русские заголовки, имена вместо идентификаторов, часы вместо минут.
 interface StaffingRow { date: string; resource_id: string; site_name?: string; resource_name?: string; total: number; staffed: number; open: number; completed: number; no_show: number; replaced: number }
 interface AbsenceRow { employee_id: string; employee_name?: string | null; absences: number; under_2h: number; "2h_12h": number; over_12h: number; reasons: Record<string, number>; no_show: number }
-interface HoursRow { employee_id: string; employee_name?: string | null; paid_minutes: number; night_minutes: number; extra_shifts: number; norm_minutes: number; delta_minutes: number }
+interface HoursRow { employee_id: string; employee_name?: string | null; shift_minutes: number; paid_minutes: number; night_minutes: number; extra_shifts: number; norm_minutes: number | null; delta_minutes: number | null }
 interface Column<T> { title: string; cell: (row: T) => ReactNode; num?: boolean }
 
 const person = (name: string | null | undefined) => name ?? "сотрудник";
@@ -53,16 +53,17 @@ const ABSENCES: Column<AbsenceRow>[] = [
 ];
 const HOURS: Column<HoursRow>[] = [
   { title: "Сотрудник", cell: (r) => person(r.employee_name) },
+  { title: "На посту", cell: (r) => hours(r.shift_minutes), num: true },
   { title: "Оплачиваемые", cell: (r) => hours(r.paid_minutes), num: true },
   { title: "Ночные", cell: (r) => hours(r.night_minutes), num: true },
   { title: "Сверх графика", cell: (r) => r.extra_shifts, num: true },
-  { title: "Норма", cell: (r) => hours(r.norm_minutes), num: true },
-  { title: "Отклонение", cell: (r) => signed(r.delta_minutes), num: true },
+  { title: "Норма", cell: (r) => r.norm_minutes == null ? "Норма не задана" : hours(r.norm_minutes), num: true },
+  { title: "Отклонение", cell: (r) => r.delta_minutes == null ? "—" : signed(r.delta_minutes), num: true },
 ];
 
 export default function Reports() {
   const today = todayKey(useOrgTz());
-  const [range, setRange] = useState({ from: addDaysKey(today, -14), to: today });
+  const [range, setRange] = useState({ from: addDaysKey(today, -13), to: today });
   const [period, setPeriod] = useState(today);
   const staffing = useQuery({ queryKey: ["r-staffing", range], queryFn: () => api.get<StaffingRow[]>(`/reports/staffing?from=${range.from}&to=${range.to}`) });
   const absences = useQuery({ queryKey: ["r-absences", range], queryFn: () => api.get<AbsenceRow[]>(`/reports/absences?from=${range.from}&to=${range.to}`) });

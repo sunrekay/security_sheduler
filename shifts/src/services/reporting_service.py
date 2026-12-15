@@ -16,7 +16,8 @@ from src.db.uow import ShiftsUnitOfWork
 from src.exceptions import DomainValidationError, ForbiddenError
 from src.services.common import Actor, commanded_resource_ids
 from src.services.schedule import night_minutes, zone
-from src.services.seat_engine import period_months, period_start_for
+from src.services.seat_engine import period_end_for, period_months, period_start_for
+from src.shift_time import prorated_paid_minutes
 
 LEAD_BUCKETS = (("under_2h", 0, 120), ("2h_12h", 120, 720), ("over_12h", 720, None))
 
@@ -105,7 +106,9 @@ class ReportingService:
                 row["no_show"] += 1
             history = await uow.versions.history(seat.id)
             if (
-                any(v.status is e.SeatStatus.OPEN for v in history)
+                history[0].employee_id is not None
+                and history[0].employee_id != seat.current_employee_id
+                and any(v.status is e.SeatStatus.OPEN for v in history)
                 and seat.current_employee_id is not None
                 and status is not e.SeatStatus.NO_SHOW
             ):
@@ -202,7 +205,7 @@ class ReportingService:
         tz = zone(organization.timezone if organization else "UTC")
         start = period_start_for(period_date, period)
         months = period_months(start, period)
-        end = start + timedelta(days=31 * len(months))
+        end = period_end_for(start, period)
         rng = Range(datetime.combine(start, time(0, 0), tzinfo=tz), datetime.combine(end, time(0, 0), tzinfo=tz))
         norm = await uow.calendar_norms.norm_minutes("RU", start.year, months)
         scope = await commanded_resource_ids(uow, actor)
@@ -225,6 +228,7 @@ class ReportingService:
                 employee_id,
                 {
                     "employee_id": str(employee_id),
+                    "shift_minutes": 0,
                     "paid_minutes": 0,
                     "night_minutes": 0,
                     "extra_shifts": 0,
@@ -232,13 +236,9 @@ class ReportingService:
                     "delta_minutes": 0,
                 },
             )
-            starts = (
-                version.effective_from
-                if version.effective_from and version.effective_from > duty.starts_at
-                else duty.starts_at
-            )
-            fraction = (duty.ends_at - starts).total_seconds() / (duty.ends_at - duty.starts_at).total_seconds()
-            row["paid_minutes"] += int(duty.paid_minutes * fraction)
+            starts = max(duty.starts_at, version.effective_from or duty.starts_at)
+            row["shift_minutes"] += int((duty.ends_at - starts).total_seconds() // 60)
+            row["paid_minutes"] += prorated_paid_minutes(duty.starts_at, duty.ends_at, duty.paid_minutes, starts)
             site_tz = zone(sites[resources[duty.resource_id].site_id].timezone)
             row["night_minutes"] += night_minutes(starts, duty.ends_at, site_tz)
             if version.source in (e.VersionSource.BOOKING, e.VersionSource.OUTREACH, e.VersionSource.MANUAL):
@@ -246,7 +246,7 @@ class ReportingService:
         names = await uow.employees.names_of(set(rows))
         for employee_id, row in rows.items():
             row["employee_name"] = names.get(employee_id)
-            row["delta_minutes"] = row["paid_minutes"] - row["norm_minutes"]
+            row["delta_minutes"] = row["paid_minutes"] - norm if norm is not None else None
         return sorted(rows.values(), key=lambda r: r["employee_id"])
 
     @staticmethod
@@ -262,6 +262,7 @@ class ReportingService:
             "Выходы сверх графика",
             "Норма, минуты",
             "Разница, минуты",
+            "На посту, минуты",
         ]
         sheet.append(headers)
         for row in rows:
@@ -271,8 +272,9 @@ class ReportingService:
                     row["paid_minutes"],
                     row["night_minutes"],
                     row["extra_shifts"],
-                    row["norm_minutes"],
+                    row["norm_minutes"] if row["norm_minutes"] is not None else "Норма не задана",
                     row["delta_minutes"],
+                    row["shift_minutes"],
                 ]
             )
         buffer = BytesIO()

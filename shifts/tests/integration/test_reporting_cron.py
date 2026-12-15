@@ -110,7 +110,7 @@ async def test_cron_jobs_end_to_end(world: World):
         pairs = await uow.seats.seats_with_duties(
             world.organization.id, start=FROZEN_NOW - timedelta(days=1), end=FROZEN_NOW + timedelta(days=30)
         )
-        assert len(pairs) == 14  # 28 дней горизонта × 2/4 рабочих
+        assert len(pairs) == 15  # Сегодня и 28 следующих дней, первый день цикла рабочий.
         events = {row.event_type for row in await uow.outbox.get_all(limit=500)}
         assert {"search.horizon_check", "digest.daily"} <= events
     # блокировка занята — задание пропускается

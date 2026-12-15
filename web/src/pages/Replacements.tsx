@@ -40,7 +40,11 @@ export default function Replacements() {
   const tz = useOrgTz();
   const today = todayKey(tz);
   const range = { from: today, to: addDaysKey(today, 28) };
-  const open = useQuery({ queryKey: ["board", range], queryFn: () => api.get<Seat[]>(`/seats/open?from=${range.from}&to=${range.to}`) });
+  const open = useQuery({
+    queryKey: ["board", range],
+    queryFn: () => api.get<Seat[]>(`/seats/open?from=${range.from}&to=${range.to}`),
+    refetchInterval: 60_000,
+  });
   const [mode, setMode] = useState<Mode>("ahead");
   const [kind, setKind] = useState<Kind>("any");
   const [confirming, setConfirming] = useState<Seat | null>(null);
